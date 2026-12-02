@@ -139,7 +139,7 @@ def get_dc_best_posts_with_page2():
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
     return p1, p2_meta
 
-# --- 2. V20 뉴스 정밀 개별 판독 엔진 ---
+# --- 2. 뉴스 개별 판독 엔진 ---
 def clean_press_suffix(title, press):
     t = title.strip()
     p = press.strip()
@@ -182,32 +182,26 @@ STANDARD_PR_PATTERNS = [
     (r"(\[똑똑한|\[유통가|\[푸드|브리핑|단신|꽂힌\s*소스시장|성장동력\s*확보)", "보도자료·업계 홍보")
 ]
 
-def classify_news_v20(text):
+def classify_news_v21(text):
     for pattern, reason in NEUTRAL_OVERRIDE_PATTERNS:
         if re.search(pattern, text):
             return "GEN", f"📰 일반 ({reason})", reason
-
     for pattern, reason in HARD_RISK_PATTERNS:
         if re.search(pattern, text):
             return "RISK", f"🚨 리스크 ({reason})", reason
-
     for pattern, reason in SPIN_PR_PATTERNS:
         if re.search(pattern, text):
             return "PR", f"🎺 물타기언플 ({reason})", reason
-
     for pattern, reason in STANDARD_PR_PATTERNS:
         if re.search(pattern, text):
             return "PR", f"🎺 자본언플 ({reason})", reason
-
     safe_text = text.replace("이탈리아", "이태리")
     for rk in NEWS_KEYWORDS["RISK"]:
         if rk in safe_text:
             return "RISK", f"🚨 리스크 ({rk})", rk
-
     for pk in NEWS_KEYWORDS["PR"]:
         if pk in safe_text:
             return "PR", f"🎺 자본언플 ({pk})", pk
-
     return "GEN", "📰 일반동향", "일반동향"
 
 def get_latest_news():
@@ -280,7 +274,7 @@ def get_latest_news():
 
     scored_items = []
     for item in raw_list:
-        cat_code, cat_label, ai_reason = classify_news_v20(item['pure_title'])
+        cat_code, cat_label, ai_reason = classify_news_v21(item['pure_title'])
         scored_items.append({
             'title': item['pure_title'],
             'press': item['press'],
@@ -307,10 +301,10 @@ def get_stock_and_disclosures(ticker_code="475560"):
     margin_call_price = 6875
 
     stock_info = {
-        'price': '오류', 'raw_price': 14130, 'change_str': '-', 'change_plain': '0.00%', 'change_color': '#94a3b8',
+        'price': '오류', 'raw_price': 14000, 'change_str': '-', 'change_plain': '0.00%', 'change_color': '#94a3b8',
         'vol': '-', 'ipo_drop': '-', 'peak_drop': '-', 'margin_safety': 50,
-        'mcap_str': '2,082억 원', 'mcap_lost_str': '-7,425억 원',
-        'paik_val_str': '1,242억 원', 'from_52w_low': '+16.5%',
+        'mcap_str': '2,063억 원', 'mcap_lost_str': '-7,444억 원',
+        'paik_val_str': '1,231억 원', 'from_52w_low': '+15.4%',
         'chart_day': '', 'chart_c_day': '', 'chart_c_week': '', 'chart_c_month': '',
         'disclosures': []
     }
@@ -388,9 +382,10 @@ def get_stock_and_disclosures(ticker_code="475560"):
     stock_info['disclosures'] = disclosures
     return stock_info
 
-# --- 4. 📺 유튜브 V20 수집 엔진 (가짜 날짜 fallback 끼어들기 버그 완치) ---
+# --- 4. 📺 유튜브 + Return YouTube Dislike (RYD) 배틀 데이터 수집 엔진 ---
 YOUTUBE_CHANNELS = [
     {
+        "key": "OZN",
         "name": "김재환의 오재나", "group": "CRITIC",
         "handle": "https://www.youtube.com/@studio_OZN",
         "id": "", "sample_vid": "Jp8CJ67Qa2A",
@@ -398,12 +393,13 @@ YOUTUBE_CHANNELS = [
         "owner_keywords": ["오재나", "studio_OZN"],
         "search_query": "김재환의 오재나 백종원",
         "fallback": [
-            {"vid": "Jp8CJ67Qa2A", "title": "백종원의 쌈밥 점주가 대패삼겹살 1심 판결에 항소한 이유?", "date": "2026-11-30", "views": "483,577회", "is_short": False},
-            {"vid": "ZwHixkCDwaQ", "title": "백종원과 변호사X는 몇 명이나 고소했을까? #오재나 #김재환PD", "date": "2026-11-16", "views": "38,400회", "is_short": False},
+            {"vid": "Jp8CJ67Qa2A", "title": "백종원의 쌈밥 점주가 대패삼겹살 1심 판결에 항소한 이유?", "date": "2026-11-30", "views": "485,133회", "is_short": False},
+            {"vid": "ZwHixkCDwaQ", "title": "백종원과 변호사X는 몇 명이나 고소했을까? #오재나 #김재환PD", "date": "2026-11-16", "views": "537,072회", "is_short": False},
             {"vid": "INoddmJf6dE", "title": "모욕죄는 백종원을 위한 법인가? #에펨코리아 #모욕죄", "date": "2026-11-04", "views": "731,925회", "is_short": False}
         ]
     },
     {
+        "key": "TAMKO",
         "name": "탐코 : 탐욕의 코리아", "group": "CRITIC",
         "handle": "https://www.youtube.com/@tamkorea",
         "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "LbNF4wQJ9sk",
@@ -416,6 +412,7 @@ YOUTUBE_CHANNELS = [
         ]
     },
     {
+        "key": "SILLOK",
         "name": "조선연예실록", "group": "CRITIC",
         "handle": "https://www.youtube.com/@tvsillok",
         "id": "", "sample_vid": "k5djjpipVbE",
@@ -428,6 +425,7 @@ YOUTUBE_CHANNELS = [
         ]
     },
     {
+        "key": "PAIK",
         "name": "백종원 본채널", "group": "OFFICIAL",
         "handle": "https://www.youtube.com/@paik_jongwon",
         "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "6NnIoQ1mOKY",
@@ -435,11 +433,12 @@ YOUTUBE_CHANNELS = [
         "owner_keywords": ["백종원", "PAIK JONG WON"],
         "search_query": "백종원 PAIK JONG WON",
         "fallback": [
-            {"vid": "6NnIoQ1mOKY", "title": "겨울 바다의 맛을 제대로 담은 통영굴짬뽕 먹으러 왔습니다", "date": "2026-11-13", "views": "993,870회", "is_short": False},
+            {"vid": "6NnIoQ1mOKY", "title": "겨울 바다의 맛을 제대로 담은 통영굴짬뽕 먹으러 왔습니다", "date": "2026-11-13", "views": "1,916,440회", "is_short": False},
             {"vid": "fGPEmOd53BY", "title": "피자 배달 알바합니다! 그런데 사람들이 못 알아봅니다ㅋㅋ", "date": "2026-11-06", "views": "1,364,758회", "is_short": False}
         ]
     },
     {
+        "key": "MRPAIK",
         "name": "Mr. Paik (미국채널)", "group": "OFFICIAL",
         "handle": "https://www.youtube.com/@mr.paik_us_official",
         "id": "", "sample_vid": "IMKlMFCdT5M",
@@ -454,6 +453,7 @@ YOUTUBE_CHANNELS = [
         ]
     },
     {
+        "key": "TBK",
         "name": "TBK (글로벌소스)", "group": "OFFICIAL",
         "handle": "https://www.youtube.com/@TBK_theborn",
         "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM",
@@ -465,6 +465,7 @@ YOUTUBE_CHANNELS = [
         ]
     },
     {
+        "key": "TASTY",
         "name": "더본 테이스티", "group": "OFFICIAL",
         "handle": "https://www.youtube.com/@theborn_tasty",
         "id": "", "sample_vid": "gazC1wTYt3k",
@@ -476,6 +477,7 @@ YOUTUBE_CHANNELS = [
         ]
     },
     {
+        "key": "NOW",
         "name": "더본 NOW", "group": "OFFICIAL",
         "handle": "https://www.youtube.com/@theborn_now",
         "id": "", "sample_vid": "nY3ibLP2xbo",
@@ -501,6 +503,21 @@ def format_view_text(v_str):
     if not v_str.endswith('회') and not v_str.endswith('중'):
         return v_str + '회'
     return v_str
+
+def parse_view_count_int(v_str):
+    if isinstance(v_str, (int, float)):
+        return int(v_str)
+    s = str(v_str or '').replace('조회수', '').replace('회', '').replace(',', '').strip()
+    if not s:
+        return 0
+    m = re.match(r'^([\d.]+)\s*(억|만|천)?', s)
+    if not m:
+        digits = re.sub(r'\D+', '', s)
+        return int(digits) if digits else 0
+    val = float(m.group(1))
+    unit = m.group(2)
+    mult = {'억': 100000000, '만': 10000, '천': 1000}.get(unit, 1)
+    return int(val * mult)
 
 def format_minutes_to_ko_date(diff_min):
     if diff_min < 60:
@@ -555,6 +572,8 @@ def deduplicate_and_sort_videos(videos, max_count=4, reject_older_than_months=10
     for v in videos:
         if '_age_min' not in v:
             v['_age_min'] = parse_ko_age_to_minutes(v.get('date', ''))
+        if 'views_num' not in v:
+            v['views_num'] = parse_view_count_int(v.get('views', ''))
 
     for v in sorted(videos, key=lambda x: x['_age_min']):
         vid = v.get('vid') or v.get('link', '').split('v=')[-1].split('/')[-1]
@@ -627,9 +646,11 @@ def fetch_channel_rss_videos(cid):
                     pass
 
             views_str = "집계중"
+            views_num = 0
             media_stats = getattr(entry, 'media_statistics', None)
             if isinstance(media_stats, dict) and media_stats.get('views'):
-                views_str = format_view_text(media_stats['views'])
+                views_num = int(media_stats['views'])
+                views_str = format_view_text(views_num)
 
             out.append({
                 'vid': vid,
@@ -638,6 +659,7 @@ def fetch_channel_rss_videos(cid):
                 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                 'date': date_str,
                 'views': views_str,
+                'views_num': views_num,
                 'is_short': is_short,
                 '_age_min': age_min
             })
@@ -688,13 +710,15 @@ def extract_videos_from_innertube(data_node, max_scan=20, owner_keywords=None, t
                         return
                     if title:
                         seen_vids.add(vid)
+                        v_fmt = format_view_text(v_raw)
                         videos.append({
                             'vid': vid,
                             'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
                             'link': f"https://www.youtube.com/watch?v={vid}",
                             'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                             'date': pub,
-                            'views': format_view_text(v_raw),
+                            'views': v_fmt,
+                            'views_num': parse_view_count_int(v_fmt),
                             'is_short': is_short,
                             '_age_min': parse_ko_age_to_minutes(pub)
                         })
@@ -759,7 +783,6 @@ def fetch_single_channel(ch):
     if mode == 'ALL_LATEST':
         all_pool = rss_all + tab_long_vids
         vids = deduplicate_and_sort_videos(all_pool, max_count=4, reject_older_than_months=10)
-        # 라이브 결과가 4개 미만일 때만 백업 스냅샷 보충
         if len(vids) < 4:
             for fb in ch.get('fallback', []):
                 age_m = parse_ko_age_to_minutes(fb['date'])
@@ -768,10 +791,11 @@ def fetch_single_channel(ch):
                     'link': f"https://www.youtube.com/watch?v={fb['vid']}",
                     'thumb': f"https://i.ytimg.com/vi/{fb['vid']}/mqdefault.jpg",
                     'date': format_minutes_to_ko_date(age_m), 'views': fb['views'],
+                    'views_num': parse_view_count_int(fb['views']),
                     'is_short': fb.get('is_short', False), '_age_min': age_m
                 })
             vids = deduplicate_and_sort_videos(all_pool, max_count=4, reject_older_than_months=10)
-        return {'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:4], 'is_live': is_live, 'mode': mode}
+        return {'key': ch['key'], 'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:4], 'is_live': is_live, 'mode': mode}
 
     long_candidates = [v for v in rss_all if not v.get('is_short')] + tab_long_vids
     vids = deduplicate_and_sort_videos(long_candidates, max_count=4, reject_older_than_months=6)
@@ -794,7 +818,6 @@ def fetch_single_channel(ch):
         except Exception:
             pass
 
-    # 라이브 결과가 4개 미만일 때만 백업 스냅샷 보충 (기존 가짜 '1일 전' 오버라이드 버그 해결)
     if len(vids) < 4:
         for item in ch.get('fallback', []):
             age_m = parse_ko_age_to_minutes(item['date'])
@@ -803,11 +826,32 @@ def fetch_single_channel(ch):
                 'link': f"https://www.youtube.com/watch?v={item['vid']}",
                 'thumb': f"https://i.ytimg.com/vi/{item['vid']}/mqdefault.jpg",
                 'date': format_minutes_to_ko_date(age_m), 'views': item['views'],
+                'views_num': parse_view_count_int(item['views']),
                 'is_short': False, '_age_min': age_m
             })
         vids = deduplicate_and_sort_videos(long_candidates, max_count=4, reject_older_than_months=6)
 
-    return {'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:4], 'is_live': is_live, 'mode': mode}
+    return {'key': ch['key'], 'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:4], 'is_live': is_live, 'mode': mode}
+
+def fetch_ryd_stats(vid):
+    """Return YouTube Dislike (RYD) 공개 API로 좋아요/싫어요 추정치 + 확장프로그램 실측 표본(rawLikes/rawDislikes) 수집"""
+    url = f"https://returnyoutubedislikeapi.com/votes?videoId={vid}"
+    try:
+        res = requests.get(url, headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'Accept': 'application/json'}, timeout=2.8)
+        if res.status_code == 200:
+            d = res.json()
+            return vid, {
+                'ok': True,
+                'likes': int(d.get('likes') or 0),
+                'dislikes': int(d.get('dislikes') or 0),
+                'rawLikes': int(d.get('rawLikes') or 0),
+                'rawDislikes': int(d.get('rawDislikes') or 0),
+                'rating': round(float(d.get('rating') or 0), 2),
+                'viewCount': int(d.get('viewCount') or 0)
+            }
+    except Exception:
+        pass
+    return vid, {'ok': False, 'likes': 0, 'dislikes': 0, 'rawLikes': 0, 'rawDislikes': 0, 'rating': 0, 'viewCount': 0}
 
 def fetch_youtube_hot_search():
     s_url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
@@ -840,6 +884,7 @@ def fetch_youtube_hot_search():
                             if '시청 중' in v_raw or '예정' in pub or not pub:
                                 return
                             seen_vids.add(vid)
+                            v_fmt = format_view_text(v_raw)
                             videos.append({
                                 'vid': vid,
                                 'title': title,
@@ -847,7 +892,8 @@ def fetch_youtube_hot_search():
                                 'link': f"https://www.youtube.com/watch?v={vid}",
                                 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                                 'date': pub,
-                                'views': format_view_text(v_raw),
+                                'views': v_fmt,
+                                'views_num': parse_view_count_int(v_fmt),
                                 '_age_min': parse_ko_age_to_minutes(pub)
                             })
                     else:
@@ -859,7 +905,7 @@ def fetch_youtube_hot_search():
         pass
     return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
 
-# --- 5. V20 HTML 인텔리전스 상황실 생성 ---
+# --- 5. V21 HTML 인텔리전스 상황실 (로고 2단 정비 + 컴팩트 유튜브 + 김재환PD vs 백종원 RYD 배틀) ---
 def generate_html_string():
     with ThreadPoolExecutor(max_workers=10) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
@@ -874,6 +920,20 @@ def generate_html_string():
         youtube_data = [f.result() for f in f_yt]
         yt_hot_search = f_yt_search.result()
 
+    # 핵심 대결 채널(오재나 4편 + 백종원 본채널 4편 + 탐코/실록 최신 2편) RYD 표본 병렬 수집
+    ryd_target_vids = []
+    for ch in youtube_data:
+        if ch['key'] in ('OZN', 'PAIK'):
+            ryd_target_vids.extend([v['vid'] for v in ch['videos'] if v.get('vid')])
+        elif ch['key'] in ('TAMKO', 'SILLOK'):
+            ryd_target_vids.extend([v['vid'] for v in ch['videos'][:2] if v.get('vid')])
+
+    ryd_map = {}
+    if ryd_target_vids:
+        with ThreadPoolExecutor(max_workers=8) as ryd_ex:
+            for vid, stats in ryd_ex.map(fetch_ryd_stats, list(dict.fromkeys(ryd_target_vids))):
+                ryd_map[vid] = stats
+
     kst = timezone(timedelta(hours=9))
     current_time = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -882,11 +942,11 @@ def generate_html_string():
         [n['pure_title'] for n in news if '실패' not in n['title']]
     )
 
-    # JS에서 통합 상황실 & 전용 탭을 자유롭게 렌더링할 수 있도록 순수 JSON 페이로드 주입
     dc_posts_json = json.dumps(dc_posts, ensure_ascii=False)
     news_items_json = json.dumps(news, ensure_ascii=False)
     yt_channels_json = json.dumps(youtube_data, ensure_ascii=False)
     yt_search_json = json.dumps(yt_hot_search, ensure_ascii=False)
+    ryd_map_json = json.dumps(ryd_map, ensure_ascii=False)
     default_news_kw_json = json.dumps(NEWS_KEYWORDS, ensure_ascii=False)
     default_radar_kw_json = json.dumps(RADAR_KEYWORDS, ensure_ascii=False)
     raw_titles_json = json.dumps(all_titles_for_radar, ensure_ascii=False)
@@ -910,7 +970,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V20</title>
+    <title>THEBORN OSINT COMMAND · V21</title>
     <style>
         :root {{
             --bg-app: #090b10;
@@ -944,18 +1004,17 @@ def generate_html_string():
         a:hover {{ color: var(--cyan); }}
         button {{ font-family: inherit; }}
 
-        /* 전체 앱 셸: 좌측 레일 + 우측 메인 워크스페이스 */
-        .app-shell {{ display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }}
+        .app-shell {{ display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }}
         @media (max-width: 1024px) {{ .app-shell {{ grid-template-columns: 1fr; }} }}
 
         /* 좌측 커맨드 사이드바 */
         .sidebar {{
             background: var(--bg-rail);
             border-right: 1px solid var(--line);
-            padding: 18px 14px;
+            padding: 16px 14px;
             display: flex;
             flex-direction: column;
-            gap: 16px;
+            gap: 14px;
             position: sticky;
             top: 0;
             height: 100vh;
@@ -964,15 +1023,53 @@ def generate_html_string():
         @media (max-width: 1024px) {{
             .sidebar {{ position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }}
         }}
+
+        /* V21 수정: 겹침·잘림 없는 2단 브랜드 로고 박스 */
         .brand-box {{
-            display: flex; flex-direction: column; gap: 10px;
+            display: flex; flex-direction: column; gap: 9px;
             padding-bottom: 14px; border-bottom: 1px solid var(--line);
         }}
         .brand-logos {{
-            display: flex; gap: 10px; align-items: center; justify-content: center;
-            background: #fff; padding: 6px 10px; border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            background: #ffffff;
+            padding: 9px 10px;
+            border-radius: 10px;
+            width: 100%;
+            overflow: hidden;
+            box-shadow: 0 3px 10px rgba(0,0,0,0.35);
         }}
-        .brand-logos img {{ height: 22px; object-fit: contain; }}
+        .brand-logos-top {{
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+        }}
+        .brand-logos-top img {{
+            height: 20px;
+            max-width: 155px;
+            width: auto;
+            object-fit: contain;
+            display: block;
+        }}
+        .brand-logos-sub {{
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            width: 100%;
+            padding-top: 6px;
+            border-top: 1px solid #e2e8f0;
+        }}
+        .brand-logos-sub img {{
+            height: 16px;
+            max-width: 78px;
+            width: auto;
+            object-fit: contain;
+            display: block;
+        }}
         .brand-name {{ font-size: 1.05em; font-weight: 800; letter-spacing: -0.4px; text-align: center; }}
         .brand-name span {{ color: var(--red); }}
         .brand-ver {{ font-size: 0.72em; color: var(--muted); text-align: center; letter-spacing: 0.5px; }}
@@ -1037,7 +1134,7 @@ def generate_html_string():
             background: rgba(9, 11, 16, 0.88);
             backdrop-filter: blur(12px);
             border-bottom: 1px solid var(--line);
-            padding: 12px 22px;
+            padding: 11px 22px;
             display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
         }}
         .search-shell {{
@@ -1065,11 +1162,10 @@ def generate_html_string():
         .btn-cyan:hover {{ background: var(--cyan); color: #090b10; }}
         .btn-gold {{ background: var(--amber-dim); color: var(--amber); border-color: rgba(251,191,36,0.4); }}
 
-        /* 이슈 레이더 스트립 */
         .radar-strip {{
             background: var(--bg-rail);
             border-bottom: 1px solid var(--line);
-            padding: 9px 22px;
+            padding: 8px 22px;
             display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
         }}
         .radar-label {{ font-size: 0.78em; font-weight: 700; color: var(--amber); margin-right: 4px; }}
@@ -1086,13 +1182,11 @@ def generate_html_string():
         .kw-chip .x-ban {{ color: var(--muted); padding-left: 2px; font-size: 1.05em; }}
         .kw-chip .x-ban:hover {{ color: var(--red); }}
 
-        /* 워크스페이스 콘텐츠 영역 */
         .workspace-body {{ padding: 18px 22px 36px 22px; flex: 1; }}
         .view-section {{ display: none; animation: fadeIn 0.18s ease; }}
         .view-section.active {{ display: block; }}
         @keyframes fadeIn {{ from {{ opacity: 0; transform: translateY(4px); }} to {{ opacity: 1; transform: translateY(0); }} }}
 
-        /* 상단 KPI 리본 */
         .kpi-ribbon {{
             display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px;
         }}
@@ -1115,12 +1209,10 @@ def generate_html_string():
         .kpi-card.k-cyan::before {{ background: linear-gradient(90deg, var(--cyan), transparent); }}
         .kpi-card.k-green::before {{ background: linear-gradient(90deg, var(--green), transparent); }}
         .kpi-top {{ display: flex; justify-content: space-between; align-items: center; font-size: 0.76em; color: var(--muted); font-weight: 600; }}
-        .kpi-main {{ font-size: 1.65em; font-weight: 800; color: #fff; letter-spacing: -0.5px; }}
-        .kpi-sub {{ font-size: 0.78em; color: var(--sub); display: flex; justify-content: space-between; gap: 6px; }}
-
+        .kpi-main {{ font-size: 1.55em; font-weight: 800; color: #fff; letter-spacing: -0.5px; }}
+        .kpi-sub {{ font-size: 0.77em; color: var(--sub); display: flex; justify-content: space-between; gap: 6px; }}
         .mini-bar {{ height: 6px; width: 100%; background: #1e2536; border-radius: 99px; overflow: hidden; display: flex; margin-top: 2px; }}
 
-        /* 패널 공통 */
         .grid-3 {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }}
         .grid-2 {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }}
         .grid-dc {{ display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }}
@@ -1139,9 +1231,8 @@ def generate_html_string():
             display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
             padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--line);
         }}
-        .panel-title {{ font-size: 1em; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px; }}
+        .panel-title {{ font-size: 0.98em; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px; }}
 
-        /* 리스트 & 피드 */
         .feed-list {{ list-style: none; padding: 0; margin: 0; overflow-y: auto; max-height: 620px; padding-right: 4px; }}
         .feed-list::-webkit-scrollbar {{ width: 5px; }}
         .feed-list::-webkit-scrollbar-thumb {{ background: #2b354a; border-radius: 99px; }}
@@ -1156,11 +1247,11 @@ def generate_html_string():
         .meta-row {{ font-size: 0.75em; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }}
         .row-title {{ font-size: 0.9em; font-weight: 600; line-height: 1.42; display: block; word-break: keep-all; }}
 
-        /* 배지 */
         .badge {{ padding: 2px 7px; border-radius: 5px; font-size: 0.74em; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }}
         .b-risk {{ background: var(--red-dim); color: #ff6b81; border: 1px solid rgba(255,77,109,0.35); }}
         .b-pr {{ background: var(--amber-dim); color: var(--amber); border: 1px solid rgba(251,191,36,0.35); }}
         .b-gen {{ background: var(--cyan-dim); color: var(--cyan); border: 1px solid rgba(56,189,248,0.35); }}
+        .b-green {{ background: var(--green-dim); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }}
         .b-new {{ background: var(--green); color: #052e16; font-weight: 800; padding: 1px 5px; border-radius: 4px; font-size: 0.72em; }}
         .pill-muted {{ background: #1d2434; color: var(--sub); padding: 1px 6px; border-radius: 4px; font-size: 0.9em; }}
 
@@ -1168,28 +1259,117 @@ def generate_html_string():
         .news-card-pr {{ border-left: 3px solid var(--amber); margin-bottom: 4px; }}
         .news-card-gen {{ border-left: 3px solid var(--cyan); margin-bottom: 4px; }}
 
-        /* 유튜브 카드 */
-        .yt-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }}
-        @media (max-width: 720px) {{ .yt-grid {{ grid-template-columns: 1fr; }} }}
-        .yt-card {{
-            background: var(--bg-card); border: 1px solid var(--line); border-radius: 10px;
-            overflow: hidden; display: flex; flex-direction: column; transition: transform 0.15s, border-color 0.15s;
+        /* ⚔️ V21 신규: 김재환 PD vs 백종원 RYD 배틀 스코어보드 */
+        .battle-arena {{
+            background: linear-gradient(135deg, rgba(16,185,129,0.06) 0%, #121620 48%, rgba(255,77,109,0.07) 100%);
+            border: 1px solid var(--line-strong);
+            border-radius: 14px;
+            padding: 16px 18px;
+            margin-bottom: 16px;
         }}
-        .yt-card:hover {{ transform: translateY(-2px); border-color: var(--cyan); }}
-        .yt-thumb {{ position: relative; aspect-ratio: 16/9; background: #000; cursor: pointer; overflow: hidden; }}
-        .yt-thumb img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
-        .yt-play-btn {{
-            position: absolute; bottom: 7px; right: 7px;
-            background: rgba(9,11,16,0.85); color: #fff; font-size: 0.72em; font-weight: 700;
-            padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2);
+        .battle-fighters {{
+            display: grid;
+            grid-template-columns: 1fr auto 1fr;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 14px;
         }}
-        .yt-card-body {{ padding: 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }}
-        .yt-card-title {{ font-size: 0.86em; font-weight: 600; line-height: 1.38; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }}
-        .yt-card-meta {{ font-size: 0.74em; color: var(--muted); margin-top: auto; }}
-        .yt-compact-item {{ display: flex; gap: 10px; padding: 8px 4px; border-bottom: 1px solid #1b2130; align-items: flex-start; }}
-        .yt-compact-item:last-child {{ border-bottom: none; }}
-        .yt-compact-thumb {{ width: 112px; height: 63px; border-radius: 6px; overflow: hidden; flex-shrink: 0; position: relative; cursor: pointer; background: #000; border: 1px solid var(--line); }}
-        .yt-compact-thumb img {{ width: 100%; height: 100%; object-fit: cover; }}
+        @media (max-width: 720px) {{ .battle-fighters {{ grid-template-columns: 1fr; text-align: center; }} }}
+        .fighter-box {{
+            background: rgba(14, 17, 24, 0.85);
+            border: 1px solid var(--line);
+            border-radius: 11px;
+            padding: 12px 14px;
+        }}
+        .fighter-box.left {{ border-left: 4px solid var(--green); }}
+        .fighter-box.right {{ border-right: 4px solid var(--red); text-align: right; }}
+        @media (max-width: 720px) {{ .fighter-box.right {{ text-align: left; border-right: 1px solid var(--line); border-left: 4px solid var(--red); }} }}
+        .fighter-title {{ font-size: 1.02em; font-weight: 800; color: #fff; margin-bottom: 3px; }}
+        .fighter-tag {{ font-size: 0.74em; color: var(--muted); }}
+        .vs-emblem {{
+            font-size: 1.35em; font-weight: 900; color: var(--amber);
+            background: #0d1018; border: 1px solid rgba(251,191,36,0.4);
+            width: 46px; height: 46px; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            margin: 0 auto;
+        }}
+        .battle-metrics-grid {{
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }}
+        @media (max-width: 960px) {{ .battle-metrics-grid {{ grid-template-columns: 1fr; }} }}
+        .b-metric-card {{
+            background: #0d1018;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 11px 13px;
+        }}
+        .b-metric-label {{ font-size: 0.75em; color: var(--muted); font-weight: 700; text-align: center; margin-bottom: 7px; }}
+        .b-metric-vals {{ display: flex; justify-content: space-between; align-items: baseline; font-size: 0.92em; font-weight: 800; margin-bottom: 6px; gap: 8px; }}
+        .tug-bar {{ height: 9px; border-radius: 99px; background: #1e2536; overflow: hidden; display: flex; }}
+        .b-metric-foot {{ display: flex; justify-content: space-between; font-size: 0.72em; color: var(--muted); margin-top: 6px; }}
+
+        /* V21 수정: 소형 썸네일 컴팩트 유튜브 리스트 (대형 썸네일 폐기) */
+        .yt-compact-row {{
+            display: flex;
+            gap: 12px;
+            padding: 10px 8px;
+            border-bottom: 1px solid #1b2130;
+            align-items: flex-start;
+            border-radius: 8px;
+            transition: background 0.12s;
+        }}
+        .yt-compact-row:hover {{ background: rgba(255,255,255,0.03); }}
+        .yt-compact-row:last-child {{ border-bottom: none; }}
+        .yt-thumb-sm {{
+            width: 118px;
+            height: 66px;
+            border-radius: 7px;
+            overflow: hidden;
+            flex-shrink: 0;
+            position: relative;
+            cursor: pointer;
+            background: #000;
+            border: 1px solid var(--line);
+        }}
+        .yt-thumb-sm img {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+        .yt-thumb-play {{
+            position: absolute; inset: 0;
+            background: rgba(0,0,0,0.42); color: #fff;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.05em; opacity: 0; transition: opacity 0.15s;
+        }}
+        .yt-thumb-sm:hover .yt-thumb-play {{ opacity: 1; }}
+        .yt-row-body {{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }}
+        .yt-row-title {{
+            font-size: 0.88em; font-weight: 600; line-height: 1.38;
+            display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+            word-break: keep-all;
+        }}
+        .yt-row-meta {{ font-size: 0.75em; color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+
+        /* 개별 영상 RYD 좋/싫 마이크로 바 */
+        .ryd-box {{
+            margin-top: 3px;
+            background: #0d1018;
+            border: 1px solid #1f2636;
+            border-radius: 6px;
+            padding: 5px 8px;
+            font-size: 0.73em;
+        }}
+        .ryd-top {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }}
+        .ryd-bar {{ height: 5px; width: 100%; background: #262e40; border-radius: 99px; overflow: hidden; display: flex; }}
+        .ryd-like-fill {{ background: var(--green); height: 100%; }}
+        .ryd-dislike-fill {{ background: var(--red); height: 100%; }}
+
+        .ch-header-bar {{
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 7px 11px; margin: 14px 0 6px 0;
+            background: #0d1018; border: 1px solid var(--line); border-radius: 8px;
+        }}
+        .ch-header-bar:first-child {{ margin-top: 0; }}
+        .ch-header-bar a {{ font-weight: 700; font-size: 0.9em; color: #e2e8f0; }}
 
         .cinema-box {{
             display: none; background: #000; border: 1px solid var(--cyan);
@@ -1200,7 +1380,6 @@ def generate_html_string():
         @media (max-width: 820px) {{ .cinema-frame-wrap {{ padding-bottom: 56.25%; }} }}
         .cinema-frame-wrap iframe {{ position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }}
 
-        /* 천안문 포렌식 통계 박스 */
         .forensic-box {{
             background: #0d1018; border: 1px solid rgba(255,77,109,0.3);
             border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;
@@ -1215,7 +1394,6 @@ def generate_html_string():
         .f-stat-lbl {{ font-size: 0.72em; color: var(--muted); }}
         .f-stat-num {{ font-size: 1.15em; font-weight: 800; color: #fff; margin-top: 2px; }}
 
-        /* 설정 드로어 패널 */
         .drawer-panel {{
             display: none; background: #0e121b; border: 1px solid var(--line-strong);
             border-radius: 10px; padding: 14px; margin-bottom: 14px;
@@ -1241,12 +1419,16 @@ def generate_html_string():
     <aside class="sidebar">
         <div class="brand-box">
             <div class="brand-logos">
-                <img src="https://clogo.saramin.co.kr/company/logo/201904/01/pp9q4h_a2oy-2rxibo_logo.png" referrerpolicy="no-referrer" alt="더본코리아">
-                <img src="https://paikdabang.com/wp-content/themes/paikdabang/assets/images/logo.png" referrerpolicy="no-referrer" alt="빽다방">
-                <img src="https://start.theborn.co.kr/images/brand/hongkong/common/logo.png" referrerpolicy="no-referrer" alt="홍콩반점">
+                <div class="brand-logos-top">
+                    <img src="https://clogo.saramin.co.kr/company/logo/201904/01/pp9q4h_a2oy-2rxibo_logo.png" referrerpolicy="no-referrer" alt="더본코리아">
+                </div>
+                <div class="brand-logos-sub">
+                    <img src="https://paikdabang.com/wp-content/themes/paikdabang/assets/images/logo.png" referrerpolicy="no-referrer" alt="빽다방">
+                    <img src="https://start.theborn.co.kr/images/brand/hongkong/common/logo.png" referrerpolicy="no-referrer" alt="홍콩반점">
+                </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V20 · 단축키 1~5</div>
+            <div class="brand-ver">OSINT PRO V21 · 단축키 1~5</div>
         </div>
 
         <nav class="nav-menu">
@@ -1257,7 +1439,7 @@ def generate_html_string():
                 <span>📰 뉴스 대결 보드</span><span class="nav-count" id="navNewsCount">0</span>
             </button>
             <button class="nav-btn" data-view="youtube" onclick="switchView('youtube')">
-                <span>📺 유튜브 전장</span><span class="nav-count">8ch</span>
+                <span>⚔️ 유튜브 RYD 전장</span><span class="nav-count">VS</span>
             </button>
             <button class="nav-btn" data-view="dc" onclick="switchView('dc')">
                 <span>🦅 골갤 · 천안문</span><span class="nav-count alert" id="navDelCount">0</span>
@@ -1292,7 +1474,6 @@ def generate_html_string():
 
     <!-- 우측 메인 워크스페이스 -->
     <div class="main-stage">
-        <!-- 상단 커맨드 바 -->
         <header class="command-header">
             <div class="search-shell">
                 <span style="color:var(--muted);">🔍</span>
@@ -1308,7 +1489,6 @@ def generate_html_string():
             </div>
         </header>
 
-        <!-- 실시간 이슈 핵심 명사 스트립 -->
         <div class="radar-strip">
             <span class="radar-label">🔥 실시간 레이더</span>
             <span id="radarBadgesContainer" style="display:contents;"></span>
@@ -1337,7 +1517,7 @@ def generate_html_string():
                 </div>
             </div>
 
-            <!-- 글로벌 미니 시네마 플레이어 (어느 탭에서 재생해도 상단에 깔끔하게 도킹) -->
+            <!-- 글로벌 미니 시네마 플레이어 -->
             <div id="inlinePlayerBox" class="cinema-box">
                 <div class="cinema-head">
                     <span id="inlinePlayerTitle" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">▶ 재생 중</span>
@@ -1359,10 +1539,15 @@ def generate_html_string():
                     <div class="kpi-card k-cyan">
                         <div class="kpi-top"><span>📉 현재 주가 (고점 {stock['peak_drop']})</span><span>거래량 {stock['vol']}</span></div>
                         <div class="kpi-main">{stock['price']}원</div>
-                        <div class="kpi-sub"><span>{stock['change_str']}</span><span>공모가 대비 {stock['ipo_drop']}</span></div>
+                        <div class="kpi-sub"><span>{stock['change_str']}</span><span>증발 {stock['mcap_lost_str']}</span></div>
                     </div>
-                    <div class="kpi-card k-red">
-                        <div class="kpi-top"><span>⚖️ 뉴스 여론 대결 (리스크 vs 언플)</span><span id="kpiNewsTotal">0건</span></div>
+                    <div class="kpi-card k-green" style="cursor:pointer;" onclick="switchView('youtube')">
+                        <div class="kpi-top"><span>⚔️ RYD 민심 (오재나 vs 백종원)</span><span>전장 보기 ↗</span></div>
+                        <div class="kpi-main" id="kpiRydMain">집계중...</div>
+                        <div class="kpi-sub"><span id="kpiRydSub">RYD 표본 긍정률 대결</span><span id="kpiRydViewsSub" style="color:var(--amber);"></span></div>
+                    </div>
+                    <div class="kpi-card k-red" style="cursor:pointer;" onclick="switchView('news')">
+                        <div class="kpi-top"><span>⚖️ 뉴스 여론 (리스크 vs 언플)</span><span id="kpiNewsTotal">0건</span></div>
                         <div class="kpi-main" id="kpiRiskPct">0% : 0%</div>
                         <div class="mini-bar">
                             <div id="kpiRiskBar" style="background:var(--red); width:50%; transition:0.3s;"></div>
@@ -1370,31 +1555,24 @@ def generate_html_string():
                         </div>
                     </div>
                     <div class="kpi-card k-amber" style="cursor:pointer;" onclick="switchView('dc')">
-                        <div class="kpi-top"><span>🚨 골갤 천안문 누적 박제</span><span>클릭해 포렌식 ↗</span></div>
+                        <div class="kpi-top"><span>🚨 골갤 천안문 누적 박제</span><span>포렌식 ↗</span></div>
                         <div class="kpi-main" id="kpiDeletedMain">0건</div>
                         <div class="kpi-sub"><span id="kpiDeletedSub">1·2P 동시 감시 중</span><span id="kpiDcNewSub" style="color:var(--green);"></span></div>
-                    </div>
-                    <div class="kpi-card k-green">
-                        <div class="kpi-top"><span>💸 고점 대비 증발 시총</span><span>현재 {stock['mcap_str']}</span></div>
-                        <div class="kpi-main" style="color:var(--red);">{stock['mcap_lost_str']}</div>
-                        <div class="kpi-sub"><span>백종원 지분 {stock['paik_val_str']}</span><span>52주 저점 {stock['from_52w_low']}</span></div>
                     </div>
                 </div>
 
                 <div class="grid-3">
-                    <!-- 상황실 1열: 핵심 뉴스 브리핑 -->
                     <div class="panel">
                         <div class="panel-head">
                             <span class="panel-title">📰 최신 뉴스 브리핑</span>
-                            <button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">대결보드 전체 ↗</button>
+                            <button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">대결보드 ↗</button>
                         </div>
                         <ul id="overviewNewsList" class="feed-list" style="max-height:560px;"></ul>
                     </div>
 
-                    <!-- 상황실 2열: 유튜브 트래픽 속보 -->
                     <div class="panel">
                         <div class="panel-head">
-                            <span class="panel-title">📺 유튜브 라이브 피드</span>
+                            <span class="panel-title">📺 유튜브 라이브 + RYD</span>
                             <div class="tab-pills">
                                 <button class="tab-pill active" onclick="renderOverviewYt('CRITIC', this)">⚡비판</button>
                                 <button class="tab-pill" onclick="renderOverviewYt('OFFICIAL', this)">🛡️공식</button>
@@ -1404,7 +1582,6 @@ def generate_html_string():
                         <div id="overviewYtList" class="feed-list" style="max-height:560px;"></div>
                     </div>
 
-                    <!-- 상황실 3열: 골갤 개념글 실시간 -->
                     <div class="panel">
                         <div class="panel-head">
                             <span class="panel-title">🦅 골갤 개념글 TOP</span>
@@ -1416,7 +1593,7 @@ def generate_html_string():
             </section>
 
             <!-- ============================================================ -->
-            <!-- VIEW 2: 📰 뉴스 대결 보드 (리스크 vs 언플 양면 대치) -->
+            <!-- VIEW 2: 📰 뉴스 대결 보드 -->
             <!-- ============================================================ -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
@@ -1427,10 +1604,10 @@ def generate_html_string():
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                             <div class="tab-pills">
-                                <button id="btnNewsModeSplit" class="tab-pill active" onclick="setNewsLayout('SPLIT')">⚔️ 양면 대결 보기</button>
-                                <button id="btnNewsModeList" class="tab-pill" onclick="setNewsLayout('LIST')">📋 통합 리스트 보기</button>
+                                <button id="btnNewsModeSplit" class="tab-pill active" onclick="setNewsLayout('SPLIT')">⚔️ 양면 대결</button>
+                                <button id="btnNewsModeList" class="tab-pill" onclick="setNewsLayout('LIST')">📋 통합 리스트</button>
                             </div>
-                            <button class="btn btn-gold" onclick="toggleDrawer('newsKwDrawer')">⚙️ 키워드·자가학습 관리</button>
+                            <button class="btn btn-gold" onclick="toggleDrawer('newsKwDrawer')">⚙️ 키워드·학습 관리</button>
                         </div>
                     </div>
 
@@ -1484,7 +1661,6 @@ def generate_html_string():
                     </div>
                 </div>
 
-                <!-- 양면 대결 모드 -->
                 <div id="newsSplitBoard" class="grid-2">
                     <div class="panel" style="border-color:rgba(255,77,109,0.35);">
                         <div class="panel-head">
@@ -1507,7 +1683,6 @@ def generate_html_string():
                     </div>
                 </div>
 
-                <!-- 통합 리스트 모드 -->
                 <div id="newsListBoard" class="panel" style="display:none;">
                     <div class="panel-head">
                         <div class="tab-pills" id="newsFilterTabs">
@@ -1522,33 +1697,70 @@ def generate_html_string():
             </section>
 
             <!-- ============================================================ -->
-            <!-- VIEW 3: 📺 유튜브 트래픽 전장 -->
+            <!-- VIEW 3: ⚔️ 유튜브 RYD 민심 배틀 전장 (컴팩트 썸네일) -->
             <!-- ============================================================ -->
             <section id="view-youtube" class="view-section">
-                <div class="panel" style="margin-bottom:14px;">
-                    <div class="panel-head" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">
-                        <span class="panel-title">📺 유튜브 트래픽 전장 (비판 vs 공식 채널당 최신 4선)</span>
+                <!-- 메인 이벤트: 김재환 PD vs 백종원(스폰서 자본 투여) RYD 대결 스코어보드 -->
+                <div class="battle-arena">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:1.05em; font-weight:800; color:#fff;">⚔️ MAIN EVENT: 김재환 PD vs 백종원(스폰서 자본 투여)</span>
+                            <span class="badge b-pr" id="rydStatusBadge">RYD 표본 집계중</span>
+                        </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                            <div class="tab-pills">
+                                <button id="btnBattleBaekOnly" class="tab-pill active" onclick="setBattleScope('BAEK_ONLY')">🎯 오재나 '백종원 이슈'만</button>
+                                <button id="btnBattleAll4" class="tab-pill" onclick="setBattleScope('ALL4')">📊 양측 최근 4편 전체</button>
+                            </div>
+                            <button class="btn btn-cyan" style="padding:4px 9px; font-size:0.76em;" onclick="refreshRydFromBrowser(true)">🔄 RYD 실시간 재조회</button>
+                        </div>
+                    </div>
+
+                    <div class="battle-fighters">
+                        <div class="fighter-box left">
+                            <div class="fighter-title">🎬 김재환 PD <span style="color:var(--green); font-size:0.78em;">(오재나 · 오가닉)</span></div>
+                            <div class="fighter-tag" id="oznFighterSub">분석 대상 영상 집계중...</div>
+                        </div>
+                        <div class="vs-emblem">VS</div>
+                        <div class="fighter-box right">
+                            <div class="fighter-title"><span style="color:var(--red); font-size:0.78em;">(스폰서 자본 투여 · 좋아요 비공개)</span> 백종원 본채널 💸</div>
+                            <div class="fighter-tag" id="paikFighterSub">분석 대상 영상 집계중...</div>
+                        </div>
+                    </div>
+
+                    <div class="battle-metrics-grid" id="battleMetricsGrid"></div>
+
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:10px; font-size:0.72em; color:var(--muted);">
+                        <span>💡 백종원 채널은 좋아요 수 비공개 상태이므로, <b>RYD 확장프로그램 실측 표본(rawLikes/rawDislikes)</b>을 최우선 비교 지표로 산출합니다.</span>
+                        <span>Data: <a href="https://returnyoutubedislike.com" target="_blank" style="color:var(--cyan); text-decoration:underline;">Return YouTube Dislike API</a></span>
+                    </div>
+                </div>
+
+                <!-- 탭 전환: 비판 vs 공식 리스트 / 전체 최신 검색 -->
+                <div class="panel" style="margin-bottom:14px; padding:10px 16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <span style="font-size:0.88em; font-weight:700; color:var(--sub);">📺 채널별 컴팩트 라이브 피드 (소형 썸네일 + 영상별 RYD 좋/싫 바)</span>
                         <div class="tab-pills">
-                            <button class="tab-pill active" onclick="switchYtArenaMode('VERSUS', this)">⚔️ 비판 vs 공식 동시 비교</button>
+                            <button class="tab-pill active" onclick="switchYtArenaMode('VERSUS', this)">⚔️ 비판 vs 공식 2분할</button>
                             <button class="tab-pill" onclick="switchYtArenaMode('SEARCH', this)">🔥 전체 유튜브 최신 검색</button>
                         </div>
                     </div>
                 </div>
 
                 <div id="ytVersusContainer" class="grid-2">
-                    <div class="panel" style="border-color:rgba(255,77,109,0.3);">
+                    <div class="panel" style="border-color:rgba(16,185,129,0.35);">
                         <div class="panel-head">
-                            <span class="panel-title" style="color:var(--red);">⚡ 비판 진영 (오재나 · 탐코 · 조선연예실록)</span>
-                            <span class="badge b-risk">롱폼 최신 4선</span>
+                            <span class="panel-title" style="color:var(--green);">⚡ 비판 진영 (오재나 · 탐코 · 조선연예실록)</span>
+                            <span class="badge b-green">롱폼 4선 + RYD</span>
                         </div>
-                        <div id="ytCriticArena" style="display:flex; flex-direction:column; gap:18px;"></div>
+                        <div id="ytCriticArena"></div>
                     </div>
-                    <div class="panel" style="border-color:rgba(56,189,248,0.3);">
+                    <div class="panel" style="border-color:rgba(255,77,109,0.35);">
                         <div class="panel-head">
-                            <span class="panel-title" style="color:var(--cyan);">🛡️ 백종원 · 더본 공식 (+미국채널 Mr. Paik)</span>
-                            <span class="badge b-gen">본채널 롱폼 / 서브 통합 4선</span>
+                            <span class="panel-title" style="color:var(--red);">🛡️ 백종원 · 더본 공식 (+미국채널 Mr. Paik)</span>
+                            <span class="badge b-risk">본채널 롱폼 / 서브 통합</span>
                         </div>
-                        <div id="ytOfficialArena" style="display:flex; flex-direction:column; gap:18px;"></div>
+                        <div id="ytOfficialArena"></div>
                     </div>
                 </div>
 
@@ -1556,7 +1768,7 @@ def generate_html_string():
                     <div class="panel-head">
                         <span class="panel-title">🔥 전체 유튜브 최신 이슈 검색 결과</span>
                     </div>
-                    <div id="ytSearchArena" class="yt-grid" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));"></div>
+                    <div id="ytSearchArena"></div>
                 </div>
             </section>
 
@@ -1565,7 +1777,6 @@ def generate_html_string():
             <!-- ============================================================ -->
             <section id="view-dc" class="view-section">
                 <div class="grid-dc">
-                    <!-- 좌측: 실시간 개념글 50선 -->
                     <div class="panel">
                         <div class="panel-head">
                             <span class="panel-title" id="dcHeaderTitle">🦅 골목식당 갤러리 개념글 (실시간 50선)</span>
@@ -1574,7 +1785,6 @@ def generate_html_string():
                         <ul id="dcFullList" class="feed-list" style="max-height:740px;"></ul>
                     </div>
 
-                    <!-- 우측: 천안문 박제소 & 패턴 포렌식 -->
                     <div class="panel" style="border-color:rgba(255,77,109,0.4);">
                         <div class="panel-head">
                             <span class="panel-title" style="color:var(--red);" id="dcDeletedHeadTitle">🚨 천안문 박제소 · 포렌식</span>
@@ -1585,7 +1795,6 @@ def generate_html_string():
                             </div>
                         </div>
 
-                        <!-- 천안문 자동 카테고리 포렌식 통계 -->
                         <div class="forensic-box">
                             <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78em;">
                                 <span style="color:var(--amber); font-weight:700;">📊 삭제 유형 자동 분류 (클릭해 필터)</span>
@@ -1651,17 +1860,16 @@ def generate_html_string():
 </div>
 
 <script>
-    // === 백엔드 주입 데이터 ===
     const DC_POSTS = {dc_posts_json};
     const NEWS_ITEMS = {news_items_json};
     const YT_CHANNELS = {yt_channels_json};
     const YT_SEARCH = {yt_search_json};
+    const RYD_DATA = {ryd_map_json};
     const DEFAULT_NEWS_KW = {default_news_kw_json};
     const DEFAULT_RADAR_KW = {default_radar_kw_json};
     const RAW_TITLES = {raw_titles_json};
     const DC_PAGE2_META = {dc_page2_json};
 
-    // === 영구 마스터 저장소 키 (V15~V19 데이터 100% 승계) ===
     const NEWS_STORAGE_KEY = 'theborn_news_kw_master';
     const RADAR_STORAGE_KEY = 'theborn_radar_kw_master';
     const MANUAL_NEWS_CAT_KEY = 'theborn_manual_news_cat_master';
@@ -1677,6 +1885,7 @@ def generate_html_string():
     let activeKeywordFilter = '';
     let activeForensicCat = 'ALL';
     let currentOverviewYtGroup = 'CRITIC';
+    let battleScope = 'BAEK_ONLY';
     let autoRefreshInterval = null;
     let remainSeconds = 300;
     let dcNewNosSet = new Set();
@@ -1690,7 +1899,6 @@ def generate_html_string():
         return JSON.parse(JSON.stringify(fallbackObj));
     }}
 
-    // 신규 V20 핵심 키워드가 기존 저장된 사전에 없으면 자동 병합
     let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
     ['벌금형', '벌금', '사법 제재', '식품위생법', '농지법', '상온 운반', '공갈', '송치'].forEach(k => {{
         if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k);
@@ -1705,7 +1913,6 @@ def generate_html_string():
     let learnedTokens = loadStored(LEARNED_TOKENS_KEY, {{}});
     let ignoredDeletedNos = new Set(loadStored(DC_IGNORED_NOS_KEY, []));
 
-    // 기존 오학습 일반 단어 자동 청소
     ['분기', '연속', '억원', '만원', '매출', '적자', '영업손실', '적자폭', '결국', '직접', '해외사업', '사람들', '판매'].forEach(badTk => {{
         if (learnedTokens[badTk]) delete learnedTokens[badTk];
     }});
@@ -1715,7 +1922,13 @@ def generate_html_string():
         return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }}
 
-    // === 워크스페이스 전환 & 키보드 단축키 ===
+    function fmtNumKo(n) {{
+        n = Number(n) || 0;
+        if (n >= 100000000) return (n / 100000000).toFixed(1) + '억';
+        if (n >= 10000) return (n / 10000).toFixed(1) + '만';
+        return n.toLocaleString();
+    }}
+
     function switchView(viewName) {{
         document.querySelectorAll('.view-section').forEach(sec => sec.classList.remove('active'));
         document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
@@ -1773,7 +1986,6 @@ def generate_html_string():
         document.getElementById('inlinePlayerBox').style.display = 'none';
     }}
 
-    // === 5분 자동갱신 카운트다운 ===
     function formatRemainTime(sec) {{
         const m = Math.floor(sec / 60);
         const s = sec % 60;
@@ -1826,7 +2038,324 @@ def generate_html_string():
         if (curPrice > 0) localStorage.setItem(LAST_STOCK_PRICE_KEY, String(curPrice));
     }}
 
-    // === 뉴스 분류 + 양면 대결 보드 렌더링 ===
+    // =========================================================================
+    // ⚔️ V21 김재환 PD vs 백종원 RYD 표본 배틀 엔진 + 컴팩트 유튜브 렌더러
+    // =========================================================================
+    function isOznBaekVideo(v) {{
+        return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점/.test(v.title || '');
+    }}
+
+    function getVideoViewsNum(v) {{
+        const r = RYD_DATA[v.vid];
+        const liveV = Number(v.views_num) || 0;
+        const rydV = (r && r.ok) ? (Number(r.viewCount) || 0) : 0;
+        return Math.max(liveV, rydV);
+    }}
+
+    function calcVideoRydSummary(vid) {{
+        const r = RYD_DATA[vid];
+        if (!r || !r.ok) return null;
+        const rawL = Number(r.rawLikes) || 0;
+        const rawD = Number(r.rawDislikes) || 0;
+        const estL = Number(r.likes) || 0;
+        const estD = Number(r.dislikes) || 0;
+        const rawTot = rawL + rawD;
+        const estTot = estL + estD;
+
+        let pct = null;
+        let source = 'NONE';
+        if (rawTot > 0) {{
+            pct = (rawL / rawTot) * 100;
+            source = 'RAW';
+        }} else if (estTot > 0) {{
+            pct = (estL / estTot) * 100;
+            source = 'EST';
+        }}
+        const likesHidden = (estL === 0 && rawTot > 0);
+        return {{ rawL, rawD, rawTot, estL, estD, estTot, pct, source, likesHidden }};
+    }}
+
+    function renderBattleScoreboard() {{
+        const oznCh = YT_CHANNELS.find(c => c.key === 'OZN');
+        const paikCh = YT_CHANNELS.find(c => c.key === 'PAIK');
+        if (!oznCh || !paikCh) return;
+
+        let oznVids = oznCh.videos || [];
+        if (battleScope === 'BAEK_ONLY') {{
+            const filtered = oznVids.filter(isOznBaekVideo);
+            if (filtered.length > 0) oznVids = filtered;
+        }}
+        const paikVids = paikCh.videos || [];
+
+        const agg = (vids) => {{
+            let totalViews = 0, rawL = 0, rawD = 0, estL = 0, estD = 0, rydOkCnt = 0;
+            vids.forEach(v => {{
+                totalViews += getVideoViewsNum(v);
+                const s = calcVideoRydSummary(v.vid);
+                if (s) {{
+                    rydOkCnt++;
+                    rawL += s.rawL; rawD += s.rawD;
+                    estL += s.estL; estD += s.estD;
+                }}
+            }});
+            const avgViews = vids.length ? Math.round(totalViews / vids.length) : 0;
+            const rawTot = rawL + rawD;
+            const estTot = estL + estD;
+            const approvalPct = rawTot > 0 ? (rawL / rawTot) * 100 : (estTot > 0 ? (estL / estTot) * 100 : null);
+            const dislikePct = approvalPct !== null ? (100 - approvalPct) : null;
+            // 1만 조회수당 RYD 실측 좋아요 / 싫어요 표본 수 (스폰서 뻥튀기 판독 지표)
+            const rawLikesPer10k = totalViews > 0 ? (rawL / (totalViews / 10000)) : 0;
+            const rawDislikesPer10k = totalViews > 0 ? (rawD / (totalViews / 10000)) : 0;
+            return {{ count: vids.length, totalViews, avgViews, rawL, rawD, rawTot, estL, estD, approvalPct, dislikePct, rawLikesPer10k, rawDislikesPer10k, rydOkCnt }};
+        }};
+
+        const O = agg(oznVids);
+        const P = agg(paikVids);
+
+        document.getElementById('oznFighterSub').textContent = `비교 영상 ${{O.count}}편 · 평균 ${{fmtNumKo(O.avgViews)}}회 · RYD 표본 ${{O.rawTot.toLocaleString()}}명`;
+        document.getElementById('paikFighterSub').textContent = `비교 영상 ${{P.count}}편 · 평균 ${{fmtNumKo(P.avgViews)}}회 · RYD 표본 ${{P.rawTot.toLocaleString()}}명`;
+
+        const totalOk = O.rydOkCnt + P.rydOkCnt;
+        const totalExpected = O.count + P.count;
+        const statusBadge = document.getElementById('rydStatusBadge');
+        if (totalOk === totalExpected && totalExpected > 0) {{
+            statusBadge.className = 'badge b-green';
+            statusBadge.textContent = `🟢 RYD 표본 ${{O.rawTot + P.rawTot}}명 실시간 연동 완료`;
+        }} else {{
+            statusBadge.className = 'badge b-pr';
+            statusBadge.textContent = `⏳ RYD 표본 수집 중 (${{totalOk}}/${{totalExpected}})`;
+        }}
+
+        // 1. 평균 조회수 비율
+        const viewSum = (O.avgViews + P.avgViews) || 1;
+        const oViewShare = Math.round((O.avgViews / viewSum) * 100);
+        const pViewShare = 100 - oViewShare;
+
+        // 2. RYD 표본 긍정률 대결
+        const oApp = O.approvalPct !== null ? O.approvalPct.toFixed(1) + '%' : '-';
+        const pApp = P.approvalPct !== null ? P.approvalPct.toFixed(1) + '%' : '-';
+        const appSum = ((O.approvalPct || 0) + (P.approvalPct || 0)) || 1;
+        const oAppShare = (O.approvalPct !== null && P.approvalPct !== null) ? Math.round((O.approvalPct / appSum) * 100) : 50;
+        const pAppShare = 100 - oAppShare;
+
+        // 3. RYD 표본 싫어요 폭탄 비교
+        const disSum = (O.rawD + P.rawD) || 1;
+        const oDisShare = Math.round((O.rawD / disSum) * 100);
+        const pDisShare = 100 - oDisShare;
+
+        document.getElementById('battleMetricsGrid').innerHTML = `
+            <div class="b-metric-card">
+                <div class="b-metric-label">👁️ 편당 평균 조회수 (오가닉 vs 스폰서 합산)</div>
+                <div class="b-metric-vals">
+                    <span style="color:var(--green);">${{fmtNumKo(O.avgViews)}}회</span>
+                    <span style="color:var(--red);">${{fmtNumKo(P.avgViews)}}회</span>
+                </div>
+                <div class="tug-bar">
+                    <div style="width:${{oViewShare}}%; background:var(--green); transition:0.3s;"></div>
+                    <div style="width:${{pViewShare}}%; background:var(--red); transition:0.3s;"></div>
+                </div>
+                <div class="b-metric-foot">
+                    <span>총 ${{fmtNumKo(O.totalViews)}}회 (${{O.count}}편)</span>
+                    <span>총 ${{fmtNumKo(P.totalViews)}}회 (${{P.count}}편)</span>
+                </div>
+            </div>
+
+            <div class="b-metric-card">
+                <div class="b-metric-label">👍 RYD 실측 표본 긍정률 (좋아요 비율)</div>
+                <div class="b-metric-vals">
+                    <span style="color:var(--green);">${{oApp}}</span>
+                    <span style="color:var(--red);">${{pApp}}</span>
+                </div>
+                <div class="tug-bar">
+                    <div style="width:${{oAppShare}}%; background:var(--green); transition:0.3s;"></div>
+                    <div style="width:${{pAppShare}}%; background:var(--red); transition:0.3s;"></div>
+                </div>
+                <div class="b-metric-foot">
+                    <span>표본 👍${{O.rawL.toLocaleString()}} / 👎${{O.rawD.toLocaleString()}}</span>
+                    <span>표본 👍${{P.rawL.toLocaleString()}} / 👎${{P.rawD.toLocaleString()}}</span>
+                </div>
+            </div>
+
+            <div class="b-metric-card">
+                <div class="b-metric-label">👎 RYD 실측 싫어요 표본 & 1만뷰당 좋아요 밀도</div>
+                <div class="b-metric-vals">
+                    <span style="color:var(--green);">👎 ${{O.rawD.toLocaleString()}}</span>
+                    <span style="color:var(--red);">👎 ${{P.rawD.toLocaleString()}}</span>
+                </div>
+                <div class="tug-bar">
+                    <div style="width:${{oDisShare}}%; background:var(--green); transition:0.3s;"></div>
+                    <div style="width:${{pDisShare}}%; background:var(--red); transition:0.3s;"></div>
+                </div>
+                <div class="b-metric-foot">
+                    <span>1만뷰당 👍${{O.rawLikesPer10k.toFixed(1)}}표</span>
+                    <span>1만뷰당 👍${{P.rawLikesPer10k.toFixed(1)}}표</span>
+                </div>
+            </div>
+        `;
+
+        // 통합 상황실 KPI 카드 동기화
+        document.getElementById('kpiRydMain').innerHTML = `<span style="color:var(--green)">${{oApp}}</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--red)">${{pApp}}</span>`;
+        document.getElementById('kpiRydSub').textContent = `오재나 👎${{O.rawD.toLocaleString()}} vs 백종원 👎${{P.rawD.toLocaleString()}}`;
+        document.getElementById('kpiRydViewsSub').textContent = `평균 ${{fmtNumKo(O.avgViews)}} vs ${{fmtNumKo(P.avgViews)}}`;
+    }}
+
+    function setBattleScope(scope) {{
+        battleScope = scope;
+        document.getElementById('btnBattleBaekOnly').classList.toggle('active', scope === 'BAEK_ONLY');
+        document.getElementById('btnBattleAll4').classList.toggle('active', scope === 'ALL4');
+        renderBattleScoreboard();
+    }}
+
+    function buildRydMicroBarHtml(vid, showPlaceholder) {{
+        const s = calcVideoRydSummary(vid);
+        if (!s) {{
+            return showPlaceholder
+                ? `<div class="ryd-box" style="color:var(--muted);">⏳ RYD 표본 불러오는 중...</div>`
+                : '';
+        }}
+        if (s.pct === null) {{
+            return `<div class="ryd-box" style="color:var(--muted);">⚪ RYD 표본 수집 대기 (신규 업로드 직후)</div>`;
+        }}
+        const pctStr = s.pct.toFixed(1);
+        const disPct = (100 - s.pct).toFixed(1);
+        const pctColor = s.pct >= 75 ? 'var(--green)' : (s.pct >= 45 ? 'var(--amber)' : 'var(--red)');
+        const estText = s.likesHidden
+            ? `<span style="color:var(--amber);">🔒좋아요비공개</span>`
+            : (s.estTot > 0 ? `<span style="color:var(--muted);">추정 👍${{fmtNumKo(s.estL)}} / 👎${{fmtNumKo(s.estD)}}</span>` : '');
+        return `
+        <div class="ryd-box">
+            <div class="ryd-top">
+                <span><b style="color:${{pctColor}};">긍정 ${{pctStr}}%</b> · 표본 <b style="color:var(--green);">👍${{s.rawL.toLocaleString()}}</b> / <b style="color:var(--red);">👎${{s.rawD.toLocaleString()}}</b></span>
+                ${{estText}}
+            </div>
+            <div class="ryd-bar">
+                <div class="ryd-like-fill" style="width:${{pctStr}}%;"></div>
+                <div class="ryd-dislike-fill" style="width:${{disPct}}%;"></div>
+            </div>
+        </div>`;
+    }}
+
+    function buildCompactYtRowHtml(v, channelLabel, showRydPlaceholder) {{
+        const safeT = escHtml(v.title).replace(/'/g, '');
+        const isShort = v.title.includes('[Shorts]');
+        const displayT = v.title.replace('[Shorts]', '').trim();
+        const sBadge = isShort ? `<span class="badge b-risk" style="padding:1px 5px; font-size:0.7em; margin-right:4px;">SHORTS</span>` : '';
+        const chPrefix = channelLabel ? `<span style="color:var(--amber); font-weight:700;">[${{escHtml(channelLabel)}}]</span> ` : '';
+        const rydHtml = buildRydMicroBarHtml(v.vid, showRydPlaceholder);
+        return `
+        <div class="yt-compact-row">
+            <div class="yt-thumb-sm" onclick="playInlineVideo('${{v.vid}}', '${{safeT}}')" title="미니 플레이어로 바로 재생">
+                <img src="${{v.thumb}}" alt="thumb" loading="lazy">
+                <div class="yt-thumb-play">▶</div>
+            </div>
+            <div class="yt-row-body">
+                <a class="yt-row-title" href="${{v.link}}" target="_blank">${{sBadge}}${{chPrefix}}${{escHtml(displayT)}}</a>
+                <div class="yt-row-meta">
+                    <span>${{escHtml(v.date)}}</span>
+                    <span>·</span>
+                    <span>조회수 <b style="color:var(--sub);">${{escHtml(v.views)}}</b></span>
+                </div>
+                ${{rydHtml}}
+            </div>
+        </div>`;
+    }}
+
+    function renderYtArena() {{
+        const buildGroup = (grp) => YT_CHANNELS.filter(c => c.group === grp).map(ch => {{
+            const isMain = (ch.key === 'OZN' || ch.key === 'PAIK');
+            const status = ch.is_live
+                ? `<span style="color:var(--green); font-size:0.74em; font-weight:700;">● LIVE</span>`
+                : `<span style="color:var(--muted); font-size:0.74em;">○ 스냅샷</span>`;
+            const badge = ch.key === 'PAIK'
+                ? `<span class="badge b-risk" style="font-size:0.7em;">스폰서 추정 · RYD</span>`
+                : (ch.key === 'OZN' ? `<span class="badge b-green" style="font-size:0.7em;">오가닉 · RYD</span>` : '');
+            return `
+            <div>
+                <div class="ch-header-bar">
+                    <div style="display:flex; align-items:center; gap:7px;">
+                        <a href="${{ch.handle}}" target="_blank">${{escHtml(ch.name)}} ↗</a>
+                        ${{badge}}
+                    </div>
+                    ${{status}}
+                </div>
+                <div>${{ch.videos.map(v => buildCompactYtRowHtml(v, '', isMain)).join('')}}</div>
+            </div>`;
+        }}).join('');
+
+        document.getElementById('ytCriticArena').innerHTML = buildGroup('CRITIC');
+        document.getElementById('ytOfficialArena').innerHTML = buildGroup('OFFICIAL');
+        document.getElementById('ytSearchArena').innerHTML = YT_SEARCH.map(v => buildCompactYtRowHtml(v, v.channel, false)).join('') || "<div style='color:var(--muted); padding:12px;'>검색 결과 없음</div>";
+    }}
+
+    function renderOverviewYt(group, btn) {{
+        currentOverviewYtGroup = group;
+        if (btn) {{
+            btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+        }}
+        let list = [];
+        if (group === 'SEARCH') {{
+            list = YT_SEARCH.map(v => ({{ ...v, _ch: v.channel }}));
+        }} else {{
+            YT_CHANNELS.filter(c => c.group === group).forEach(ch => {{
+                ch.videos.slice(0, 3).forEach(v => list.push({{ ...v, _ch: ch.name }}));
+            }});
+            list.sort((a, b) => (a._age_min || 999999) - (b._age_min || 999999));
+        }}
+        document.getElementById('overviewYtList').innerHTML = list.slice(0, 10).map(v => buildCompactYtRowHtml(v, v._ch, false)).join('');
+    }}
+
+    function switchYtArenaMode(mode, btn) {{
+        btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('ytVersusContainer').style.display = (mode === 'VERSUS') ? 'grid' : 'none';
+        document.getElementById('ytSearchContainer').style.display = (mode === 'SEARCH') ? 'block' : 'none';
+    }}
+
+    // 서버에서 RYD를 못 가져온 영상이 있거나 사용자가 [🔄 RYD 실시간 재조회] 클릭 시 브라우저에서 직접 보충
+    async function refreshRydFromBrowser(forceAll = false) {{
+        const targetVids = [];
+        YT_CHANNELS.forEach(ch => {{
+            if (ch.key === 'OZN' || ch.key === 'PAIK' || ch.key === 'TAMKO' || ch.key === 'SILLOK') {{
+                ch.videos.forEach(v => {{
+                    if (v.vid && (forceAll || !RYD_DATA[v.vid] || !RYD_DATA[v.vid].ok)) {{
+                        targetVids.push(v.vid);
+                    }}
+                }});
+            }}
+        }});
+        if (!targetVids.length) return;
+
+        const badge = document.getElementById('rydStatusBadge');
+        badge.className = 'badge b-pr';
+        badge.textContent = `⏳ 브라우저 RYD 실시간 조회중 (${{targetVids.length}}편)...`;
+
+        await Promise.all(targetVids.map(async (vid) => {{
+            try {{
+                const res = await fetch(`https://returnyoutubedislikeapi.com/votes?videoId=${{vid}}`);
+                if (res.ok) {{
+                    const d = await res.json();
+                    RYD_DATA[vid] = {{
+                        ok: true,
+                        likes: Number(d.likes) || 0,
+                        dislikes: Number(d.dislikes) || 0,
+                        rawLikes: Number(d.rawLikes) || 0,
+                        rawDislikes: Number(d.rawDislikes) || 0,
+                        rating: Number(d.rating) || 0,
+                        viewCount: Number(d.viewCount) || 0
+                    }};
+                }}
+            }} catch (e) {{}}
+        }}));
+
+        renderBattleScoreboard();
+        renderYtArena();
+        renderOverviewYt(currentOverviewYtGroup);
+    }}
+
+    // =========================================================================
+    // 📰 뉴스 분류 + 양면 대결 보드
+    // =========================================================================
     const JOSA_REGEX = /(에서부터|으로부터|에서|으로|이랑|하고|부터|까지|마저|조차|에게|한테|처럼|보다|라고|이라|다는|라는|은|는|이|가|을|를|의|에|로|과|와|도|만|한|할|함|임)$/;
     const PRED_REGEX = /(없어|없어도|없어서|있어|있어도|있어서|같아|같아서|있다|없다|같다|되다|하다|이다|봤다|왔다|갔다|했다|됐다|난다|준다|본다|한다|된다|하면|되면|오면|가면|보면|치면|쓰면|알면|나면|주면|받으면|먹으면|겠냐|겠노|겠네|하노|하냐|하나|할까|볼까|하자|해라|마라|거임|건가|인듯|인가|구만|구나|던데|는데|길래|잖아|더라|봐유|애유|네유|햇네|했네)$/;
 
@@ -1936,7 +2465,6 @@ def generate_html_string():
         const riskPct = (counts.RISK + counts.PR === 0) ? 0 : Math.round((counts.RISK / totalRP) * 100);
         const prPct = (counts.RISK + counts.PR === 0) ? 0 : (100 - riskPct);
 
-        // KPI & 게이지 동기화
         document.getElementById('navNewsCount').textContent = counts.ALL;
         document.getElementById('kpiNewsTotal').textContent = `${{counts.ALL}}건`;
         document.getElementById('kpiRiskPct').innerHTML = `<span style="color:var(--red)">${{riskPct}}%</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--amber)">${{prPct}}%</span>`;
@@ -1949,10 +2477,8 @@ def generate_html_string():
         document.getElementById('ratioGenText').textContent = `📰 일반동향 ${{counts.GEN}}건`;
         document.getElementById('ratioPrText').textContent = `🎺 언플·물타기 ${{prPct}}% (${{counts.PR}}건)`;
 
-        // 상황실 요약 피드
         document.getElementById('overviewNewsList').innerHTML = filtered.slice(0, 14).map(x => buildNewsRowHtml(x.item, x.res)).join('') || "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
 
-        // 양면 대결 보드
         const riskRows = filtered.filter(x => x.res.cat === 'RISK');
         const incGen = document.getElementById('chkIncludeGenInRight').checked;
         const rightRows = filtered.filter(x => x.res.cat === 'PR' || (incGen && x.res.cat === 'GEN'));
@@ -1961,7 +2487,6 @@ def generate_html_string():
         document.getElementById('newsColRisk').innerHTML = riskRows.map(x => buildNewsRowHtml(x.item, x.res)).join('') || "<li class='feed-row' style='color:var(--muted);'>해당 리스크 기사 없음</li>";
         document.getElementById('newsColPr').innerHTML = rightRows.map(x => buildNewsRowHtml(x.item, x.res)).join('') || "<li class='feed-row' style='color:var(--muted);'>해당 언플·일반 기사 없음</li>";
 
-        // 통합 리스트 보드
         const tabLabels = {{
             ALL: `전체 (${{counts.ALL}})`,
             RISK: `🚨 리스크 (${{counts.RISK}})`,
@@ -2087,83 +2612,9 @@ def generate_html_string():
         renderNewsTags(); renderAllNewsViews();
     }}
 
-    // === 유튜브 전장 & 상황실 렌더링 ===
-    function buildYtCardHtml(v, channelLabel) {{
-        const safeT = escHtml(v.title).replace(/'/g, '');
-        const isShort = v.title.includes('[Shorts]');
-        const displayT = v.title.replace('[Shorts]', '').trim();
-        const sBadge = isShort ? `<span class="badge b-risk" style="padding:1px 5px; font-size:0.7em; margin-right:4px;">SHORTS</span>` : '';
-        const chPrefix = channelLabel ? `<span style="color:var(--amber); font-weight:700;">[${{escHtml(channelLabel)}}]</span> · ` : '';
-        return `
-        <div class="yt-card">
-            <div class="yt-thumb" onclick="playInlineVideo('${{v.vid}}', '${{safeT}}')">
-                <img src="${{v.thumb}}" alt="thumb" loading="lazy">
-                <span class="yt-play-btn">▶ 재생</span>
-            </div>
-            <div class="yt-card-body">
-                <a class="yt-card-title" href="${{v.link}}" target="_blank">${{sBadge}}${{escHtml(displayT)}}</a>
-                <div class="yt-card-meta">${{chPrefix}}${{escHtml(v.date)}} · 조회수 <b>${{escHtml(v.views)}}</b></div>
-            </div>
-        </div>`;
-    }}
-
-    function renderYtArena() {{
-        const buildGroup = (grp) => YT_CHANNELS.filter(c => c.group === grp).map(ch => {{
-            const status = ch.is_live ? `<span style="color:var(--green); font-size:0.75em; font-weight:700;">● LIVE</span>` : `<span style="color:var(--muted); font-size:0.75em;">○ 스냅샷</span>`;
-            return `
-            <div>
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; padding:6px 10px; background:#0d1018; border:1px solid var(--line); border-radius:8px;">
-                    <a href="${{ch.handle}}" target="_blank" style="font-weight:700; font-size:0.92em;">${{escHtml(ch.name)}} ↗</a>
-                    ${{status}}
-                </div>
-                <div class="yt-grid">${{ch.videos.map(v => buildYtCardHtml(v, '')).join('')}}</div>
-            </div>`;
-        }}).join('');
-
-        document.getElementById('ytCriticArena').innerHTML = buildGroup('CRITIC');
-        document.getElementById('ytOfficialArena').innerHTML = buildGroup('OFFICIAL');
-        document.getElementById('ytSearchArena').innerHTML = YT_SEARCH.map(v => buildYtCardHtml(v, v.channel)).join('') || "<div style='color:var(--muted);'>검색 결과 없음</div>";
-    }}
-
-    function renderOverviewYt(group, btn) {{
-        currentOverviewYtGroup = group;
-        if (btn) {{
-            btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-        }}
-        let list = [];
-        if (group === 'SEARCH') {{
-            list = YT_SEARCH.map(v => ({{ ...v, _ch: v.channel }}));
-        }} else {{
-            YT_CHANNELS.filter(c => c.group === group).forEach(ch => {{
-                ch.videos.slice(0, 3).forEach(v => list.push({{ ...v, _ch: ch.name }}));
-            }});
-            list.sort((a, b) => (a._age_min || 999999) - (b._age_min || 999999));
-        }}
-        document.getElementById('overviewYtList').innerHTML = list.slice(0, 12).map(v => {{
-            const safeT = escHtml(v.title).replace(/'/g, '');
-            return `
-            <div class="yt-compact-item">
-                <div class="yt-compact-thumb" onclick="playInlineVideo('${{v.vid}}', '${{safeT}}')">
-                    <img src="${{v.thumb}}" alt="thumb" loading="lazy">
-                </div>
-                <div style="flex:1; min-width:0;">
-                    <div style="font-size:0.73em; color:var(--amber); font-weight:700; margin-bottom:2px;">${{escHtml(v._ch)}}</div>
-                    <a class="yt-card-title" href="${{v.link}}" target="_blank" style="font-size:0.84em;">${{escHtml(v.title)}}</a>
-                    <div style="font-size:0.73em; color:var(--muted); margin-top:3px;">${{escHtml(v.date)}} · ${{escHtml(v.views)}}</div>
-                </div>
-            </div>`;
-        }}).join('');
-    }}
-
-    function switchYtArenaMode(mode, btn) {{
-        btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById('ytVersusContainer').style.display = (mode === 'VERSUS') ? 'grid' : 'none';
-        document.getElementById('ytSearchContainer').style.display = (mode === 'SEARCH') ? 'block' : 'none';
-    }}
-
-    // === 골갤 개념글 + 천안문 포렌식 아카이브 ===
+    // =========================================================================
+    // 🦅 골갤 개념글 + 천안문 포렌식 아카이브
+    // =========================================================================
     function classifyForensicCat(title) {{
         const t = String(title || '');
         if (/소유진|비위|실물|인격|애미|개병신|연대|한마디/.test(t)) return 'OWNER';
@@ -2291,7 +2742,6 @@ def generate_html_string():
         document.getElementById('kpiDeletedSub').textContent = unconfirmedCnt > 0 ? `미확인 감지 ${{unconfirmedCnt}}건 대기` : `누적 박제 ${{deletedLog.length}}건 보관`;
         document.getElementById('dcDeletedHeadTitle').textContent = `🚨 천안문 박제소 (${{deletedLog.length}}건 · 📌확정 ${{confirmedCnt}})`;
 
-        // 포렌식 카테고리 & 업무시간 집중도 계산
         const catCounts = {{ ALL: deletedLog.length, BIZ: 0, LEGAL: 0, REVIEW: 0, OWNER: 0 }};
         let pmOfficeCount = 0;
         let datedCount = 0;
@@ -2404,7 +2854,6 @@ def generate_html_string():
         renderDeletedDcLog([]);
     }}
 
-    // 천안문 박제 기록 JSON 백업 & 복원
     function exportDeletedJson() {{
         const data = JSON.stringify(getDeletedLog(), null, 2);
         const blob = new Blob([data], {{ type: 'application/json' }});
@@ -2434,7 +2883,9 @@ def generate_html_string():
         reader.readAsText(file);
     }}
 
-    // === 실시간 이슈 명사 레이더 & 통합 검색 ===
+    // =========================================================================
+    // 🔥 실시간 이슈 명사 레이더 & 통합 검색
+    // =========================================================================
     function normalizeNoun(word, stopSet, boostList) {{
         let w = word.toLowerCase().replace(/[ㄱ-ㅎㅏ-ㅣ]+/g, '');
         if (w.length < 2 || /^\\d+$/.test(w) || /^\\d+[월일편명개년배위곳잔만원호%시분초분기]+$/.test(w)) return '';
@@ -2549,9 +3000,11 @@ def generate_html_string():
     recomputeRadarKeywords();
     renderNewsTags();
     renderAllNewsViews();
+    renderBattleScoreboard();
     renderYtArena();
     renderOverviewYt('CRITIC');
     trackDcPostsAndDeletions();
+    refreshRydFromBrowser(false);
     const savedView = localStorage.getItem(ACTIVE_VIEW_KEY);
     if (savedView && document.getElementById('view-' + savedView)) switchView(savedView);
 </script>
@@ -2576,4 +3029,4 @@ if __name__ == "__main__":
     html_out = generate_html_string()
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
         f.write(html_out)
-    print("✅ theborn_dashboard.html V20 (OSINT Command Edition) 업데이트 완료!")
+    print("✅ theborn_dashboard.html V21 (RYD Battle Edition) 업데이트 완료!")
