@@ -1,5 +1,5 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V27 (Monthly Itinerary + Full Route Ribbon + Hybrid News)
+// THEBORN OSINT COMMAND · V28 (Calendar-First Footprint & Schedule + Hybrid News)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
@@ -33,9 +33,17 @@ let activeNewsLayout = 'DESK';
 let activeReaderIdx = null;
 let activeKeywordFilter = '';
 let activeForensicCat = 'ALL';
-let activeStatusWindow = 30;
-let activeMovementSource = 'ALL';
-let activeMovementRegion = 'ALL';
+
+// V28 캘린더·발자취 전용 상태
+const NOW_LOCAL = new Date();
+let calYear = NOW_LOCAL.getFullYear();
+let calMonth = NOW_LOCAL.getMonth() + 1;
+let statusViewMode = 'MONTH'; // 'MONTH' | 'QUARTER' | 'TIMELINE'
+let activeCalSource = 'ALL';  // 'ALL' | 'PIN' | 'PRESS' | 'YT'
+let selectedCalDate = '';     // 'YYYY-MM-DD'
+let activeExtraPanel = '';    // '' | 'DC' | 'SNS' | 'TREND' | 'LAUNCHER'
+let activeTimelineDays = 90;  // TIMELINE 모드용 30 | 90
+
 let currentOverviewYtGroup = 'CRITIC';
 let battleScope = 'BAEK_ONLY';
 let chartMetric = 'VIEWS';
@@ -54,7 +62,7 @@ function loadStored(key, fallbackObj) {
     return JSON.parse(JSON.stringify(fallbackObj));
 }
 
-// V27 뉴스 키워드 사전 마이그레이션
+// V28 뉴스 키워드 사전 마이그레이션
 let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
 if (!Array.isArray(userNewsKw.RISK)) userNewsKw.RISK = [...(DEFAULT_NEWS_KW.RISK || [])];
 if (!Array.isArray(userNewsKw.SHIELD)) userNewsKw.SHIELD = [...(DEFAULT_NEWS_KW.SHIELD || [])];
@@ -73,7 +81,6 @@ userNewsKw.SHIELD = userNewsKw.SHIELD.filter(w => w !== '억지 민원');
 });
 localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
 
-// V27 레이더 불용어 자동 동기화 (#la서, #운영, #굽는다 등 잡단어 정리)
 let userRadarKw = loadStored(RADAR_STORAGE_KEY, DEFAULT_RADAR_KW);
 if (!Array.isArray(userRadarKw.BOOST)) userRadarKw.BOOST = [...(DEFAULT_RADAR_KW.BOOST || [])];
 if (!Array.isArray(userRadarKw.STOP)) userRadarKw.STOP = [...(DEFAULT_RADAR_KW.STOP || [])];
@@ -85,7 +92,6 @@ localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw));
 let manualNewsCats = loadStored(MANUAL_NEWS_CAT_KEY, {});
 let ignoredDeletedNos = new Set(loadStored(DC_IGNORED_NOS_KEY, []));
 
-// 깨진 구버전 수동 분류 키 정리
 let cleanedManual = false;
 Object.keys(manualNewsCats).forEach(k => {
     if (!k.includes('::') || !/[가-힣]/.test(k)) {
@@ -113,6 +119,11 @@ function fmtNumKo(n) {
     if (n >= 10000) return (n / 10000).toFixed(1) + '만';
     if (n >= 1000) return (n / 1000).toFixed(1) + '천';
     return n.toLocaleString();
+}
+
+function getTodayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // =============================================================================
@@ -192,21 +203,14 @@ function startAutoRefreshCountdown() {
     btn.textContent = `⏱️ 자동갱신 ON (${formatRemainTime(remainSeconds)})`;
     autoRefreshInterval = setInterval(() => {
         remainSeconds--;
-        if (remainSeconds <= 0) {
-            clearInterval(autoRefreshInterval);
-            location.reload();
-        } else {
-            btn.textContent = `⏱️ 자동갱신 ON (${formatRemainTime(remainSeconds)})`;
-        }
+        if (remainSeconds <= 0) { clearInterval(autoRefreshInterval); location.reload(); }
+        else btn.textContent = `⏱️ 자동갱신 ON (${formatRemainTime(remainSeconds)})`;
     }, 1000);
 }
 
 function stopAutoRefreshCountdown() {
     const btn = document.getElementById('autoRefreshBtn');
-    if (autoRefreshInterval) {
-        clearInterval(autoRefreshInterval);
-        autoRefreshInterval = null;
-    }
+    if (autoRefreshInterval) { clearInterval(autoRefreshInterval); autoRefreshInterval = null; }
     btn.textContent = '⏱️ 5분 자동갱신: OFF';
     btn.style.color = '';
     btn.style.borderColor = '';
@@ -242,7 +246,7 @@ function checkLastVisitStock() {
 }
 
 // =============================================================================
-// 📰 V27 하이브리드 뉴스 인텔리전스 데스크
+// 📰 하이브리드 뉴스 인텔리전스 데스크
 // =============================================================================
 const TOPIC_META = {
     LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사/ },
@@ -252,21 +256,16 @@ const TOPIC_META = {
     BRAND:  { label: '🍽️ 브랜드·일반',    reg: /.*/ }
 };
 
-const JS_NEUTRAL_OVERRIDE = [
-    [/트리플스타|강승원|재혼|결혼식\s*포착|하객\s*포착/, '연예·하객 가십']
-];
-
+const JS_NEUTRAL_OVERRIDE = [[/트리플스타|강승원|재혼|결혼식\s*포착|하객\s*포착/, '연예·하객 가십']];
 const JS_EXPLICIT_SHIELD = [
     [/최훈민|최훈민의\s*심연|백종원을\s*죽이려는\s*사람들/, '최훈민 쉴드 칼럼'],
     [/Oh!쎈\s*이슈|백종원\s*죽을\s*죄|커뮤니티\s*놀이\s*된.*까기|백종원\s*까기.*지겹|조직화된\s*음모론/, 'OSEN·음모론 쉴드']
 ];
-
 const JS_SOFT_SHIELD = [
     [/오너\s*리스크\s*해소|리스크.*완화|과도한\s*마녀사냥|백종원\s*일냈다|반등\s*열쇠\s*될까/, '오너리스크 물타기'],
     [/(적자|영업손실|영업적자|손실).*(줄었다|줄였다|줄여|감소|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
     [/(줄었다|줄였다|줄여|감소|축소|개선).*(적자|영업손실|영업적자|손실)/, '적자 축소 물타기']
 ];
-
 const JS_HARD_RISK = [
     [/벌금형|벌금\s*\d|벌금\s*확정|또\s*벌금|과징금|과태료|사법\s*제재|식품위생법|농지법\s*위반|생고기\s*상온|상온\s*운반|공갈.*송치|550만원\s*뜯어|소비기한/, '사법제재·벌금·위반'],
     [/홍보보다.*먼저|유통망이\s*먼저|보여주기식|한계\s*뚜렷|실효성\s*의문/, '비판·한계 지적'],
@@ -277,7 +276,6 @@ const JS_HARD_RISK = [
     [/무더기\s*고소|수백명\s*고소|강공\s*택한|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|청구포기|패소|피고소|모욕죄/, '고소 남발·입틀막'],
     [/보복출점|방문\s*취소|배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크']
 ];
-
 const JS_STANDARD_PR = [
     [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K피자.*경쟁력|TBK\s*소스.*알리기|빽보이피자.*푸드트럭|LA서\s*통할까|피자로\s*미국\s*간다|빽보이\s*가능성|LA가\s*들썩|빽보이피자.*통할까/, 'LA 피자·푸드트럭 홍보'],
     [/샌드박스|크리에이터.*(협업|IP|식품|손잡|힘|앞세워|승부수)|파삭|원맨쇼.*벗어날까|먹거리.*크리에이터/, '샌드박스·크리에이터 홍보'],
@@ -303,9 +301,7 @@ function detectNewsTopic(title, snippet, press) {
 }
 
 function classifyNewsItem(item) {
-    const rawTitle = item.pure_title || item.title || '';
-    const snippet = item.snippet || '';
-    const press = item.press || '';
+    const rawTitle = item.pure_title || item.title || '', snippet = item.snippet || '', press = item.press || '';
     const combined = `${rawTitle} ${snippet} ${press}`;
     const key = getNewsKey(rawTitle, press);
     const topic = detectNewsTopic(rawTitle, snippet, press);
@@ -315,31 +311,15 @@ function classifyNewsItem(item) {
         const mLabels = { RISK: '🚨 수동: 리스크', SHIELD: '🎭 수동: 쉴드감시', PR: '🎺 수동: 언플', GEN: '📰 수동: 중립' };
         return { cat: manualCat, label: mLabels[manualCat] || '📰 수동', isManual: true, key, topic };
     }
-
-    for (const [reg, reason] of JS_NEUTRAL_OVERRIDE) {
-        if (reg.test(rawTitle)) return { cat: 'GEN', label: `📰 중립 (${reason})`, isManual: false, key, topic };
-    }
-    for (const [reg, reason] of JS_EXPLICIT_SHIELD) {
-        if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
-    }
-    for (const [reg, reason] of JS_HARD_RISK) {
-        if (reg.test(rawTitle)) return { cat: 'RISK', label: `🚨 리스크 (${reason})`, isManual: false, key, topic };
-    }
-    for (const [reg, reason] of JS_SOFT_SHIELD) {
-        if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
-    }
+    for (const [reg, reason] of JS_NEUTRAL_OVERRIDE) if (reg.test(rawTitle)) return { cat: 'GEN', label: `📰 중립 (${reason})`, isManual: false, key, topic };
+    for (const [reg, reason] of JS_EXPLICIT_SHIELD) if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
+    for (const [reg, reason] of JS_HARD_RISK) if (reg.test(rawTitle)) return { cat: 'RISK', label: `🚨 리스크 (${reason})`, isManual: false, key, topic };
+    for (const [reg, reason] of JS_SOFT_SHIELD) if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
     const sk = userNewsKw.SHIELD.find(w => combined.includes(w));
     if (sk) return { cat: 'SHIELD', label: `🎭 쉴드감시 (${sk})`, isManual: false, key, topic };
-
-    for (const [reg, reason] of JS_STANDARD_PR) {
-        if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 언플 (${reason})`, isManual: false, key, topic };
-    }
-    for (const [reg, reason] of JS_HARD_RISK) {
-        if (reg.test(snippet)) return { cat: 'RISK', label: `🚨 리스크·요약 (${reason})`, isManual: false, key, topic };
-    }
-    for (const [reg, reason] of JS_STANDARD_PR) {
-        if (reg.test(snippet)) return { cat: 'PR', label: `🎺 언플·요약 (${reason})`, isManual: false, key, topic };
-    }
+    for (const [reg, reason] of JS_STANDARD_PR) if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 언플 (${reason})`, isManual: false, key, topic };
+    for (const [reg, reason] of JS_HARD_RISK) if (reg.test(snippet)) return { cat: 'RISK', label: `🚨 리스크·요약 (${reason})`, isManual: false, key, topic };
+    for (const [reg, reason] of JS_STANDARD_PR) if (reg.test(snippet)) return { cat: 'PR', label: `🎺 언플·요약 (${reason})`, isManual: false, key, topic };
 
     const safeTitle = rawTitle.replace(/이탈리아/g, '이태리');
     const rkTitle = userNewsKw.RISK.find(w => safeTitle.includes(w));
@@ -367,24 +347,18 @@ function buildSourcePillHtml(sources) {
 function buildNewsRowHtml(item, res, compact = false) {
     const badgeMap = { RISK: 'b-risk', SHIELD: 'b-purple', PR: 'b-pr', GEN: 'b-gen' };
     const cardMap = { RISK: 'news-card-risk', SHIELD: 'news-card-shield', PR: 'news-card-pr', GEN: 'news-card-gen' };
-    const bCls = badgeMap[res.cat] || 'b-gen';
-    const cCls = cardMap[res.cat] || 'news-card-gen';
-    const isReading = (activeReaderIdx === item._idx) ? 'reading-active' : '';
     const safeKey = escJsAttr(res.key);
     const topicLabel = TOPIC_META[res.topic] ? TOPIC_META[res.topic].label : '🍽️ 일반';
-
-    const resetBtn = res.isManual
-        ? `<button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="restoreAutoNewsCat('${safeKey}')">↺</button>`
-        : '';
+    const resetBtn = res.isManual ? `<button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="restoreAutoNewsCat('${safeKey}')">↺</button>` : '';
     const snipHtml = item.snippet ? `<div class="news-snippet">${escHtml(item.snippet)}</div>` : '';
 
     return `
-    <li class="feed-row ${cCls} ${isReading}" id="news-row-${item._idx}">
+    <li class="feed-row ${cardMap[res.cat] || 'news-card-gen'} ${activeReaderIdx === item._idx ? 'reading-active' : ''}" id="news-row-${item._idx}">
         <div class="meta-row">
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                 ${buildSourcePillHtml(item.sources)}
                 <span class="badge b-topic">${topicLabel}</span>
-                <span class="badge ${bCls}" style="cursor:pointer;" title="클릭하여 이 기사만 수동 변경" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}')">${escHtml(res.label)}</span>
+                <span class="badge ${badgeMap[res.cat] || 'b-gen'}" style="cursor:pointer;" title="클릭하여 이 기사만 수동 변경" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}')">${escHtml(res.label)}</span>
                 ${resetBtn}
             </div>
             <div style="display:flex; align-items:center; gap:6px;">
@@ -404,17 +378,11 @@ function renderAllNewsViews() {
     const topicCounts = { ALL: 0, LEGAL: 0, BIZ: 0, GLOBAL: 0, MEDIA: 0, BRAND: 0 };
 
     NEWS_ITEMS.forEach(item => {
-        const raw = item.pure_title || item.title || '';
-        const snip = item.snippet || '';
-        const press = item.press || '';
+        const raw = item.pure_title || item.title || '', snip = item.snippet || '', press = item.press || '';
         if (userNewsKw.SPAM.some(sp => raw.includes(sp))) return;
         if (qLow && !raw.toLowerCase().includes(qLow) && !snip.toLowerCase().includes(qLow) && !press.toLowerCase().includes(qLow)) return;
-
         const res = classifyNewsItem(item);
-        counts.ALL++;
-        counts[res.cat]++;
-        topicCounts.ALL++;
-        topicCounts[res.topic]++;
+        counts.ALL++; counts[res.cat]++; topicCounts.ALL++; topicCounts[res.topic]++;
         baseList.push({ item, res });
     });
 
@@ -425,8 +393,7 @@ function renderAllNewsViews() {
 
     document.getElementById('navNewsCount').textContent = counts.ALL;
     document.getElementById('kpiNewsTotal').textContent = `${counts.ALL}건 (쉴드 ${counts.SHIELD})`;
-    document.getElementById('kpiRiskPct').innerHTML =
-        `<span style="color:var(--red)">${riskPct}%</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--amber)">${shieldPct + prPct}%</span>`;
+    document.getElementById('kpiRiskPct').innerHTML = `<span style="color:var(--red)">${riskPct}%</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--amber)">${shieldPct + prPct}%</span>`;
     document.getElementById('kpiRiskBar').style.width = riskPct + '%';
     document.getElementById('kpiShieldBar').style.width = shieldPct + '%';
     document.getElementById('kpiPrBar').style.width = prPct + '%';
@@ -439,44 +406,16 @@ function renderAllNewsViews() {
     document.getElementById('ratioPrText').textContent = `🎺 홍보·언플 ${prPct}% (${counts.PR}건)`;
     document.getElementById('ratioGenText').textContent = `📰 중립·단신 ${counts.GEN}건`;
 
-    const topicLabels = {
-        ALL: `전체 토픽 (${topicCounts.ALL})`,
-        LEGAL: `⚖️ 사법·고소 (${topicCounts.LEGAL})`,
-        BIZ: `📉 실적·가맹 (${topicCounts.BIZ})`,
-        GLOBAL: `🌎 해외·신사업 (${topicCounts.GLOBAL})`,
-        MEDIA: `📺 방송·쉴드 (${topicCounts.MEDIA})`,
-        BRAND: `🍽️ 일반 (${topicCounts.BRAND})`
-    };
-    document.querySelectorAll('#newsTopicTabs .tab-pill').forEach(btn => {
-        const t = btn.getAttribute('data-topic');
-        if (topicLabels[t]) btn.textContent = topicLabels[t];
-    });
+    const topicLabels = { ALL: `전체 토픽 (${topicCounts.ALL})`, LEGAL: `⚖️ 사법·고소 (${topicCounts.LEGAL})`, BIZ: `📉 실적·가맹 (${topicCounts.BIZ})`, GLOBAL: `🌎 해외·신사업 (${topicCounts.GLOBAL})`, MEDIA: `📺 방송·쉴드 (${topicCounts.MEDIA})`, BRAND: `🍽️ 일반 (${topicCounts.BRAND})` };
+    document.querySelectorAll('#newsTopicTabs .tab-pill').forEach(btn => { const t = btn.getAttribute('data-topic'); if (topicLabels[t]) btn.textContent = topicLabels[t]; });
+    const stanceLabels = { ALL: `모든 논조 (${counts.ALL})`, RISK: `🚨 리스크 (${counts.RISK})`, SHIELD: `🎭 쉴드 (${counts.SHIELD})`, PR: `🎺 언플 (${counts.PR})`, GEN: `📰 중립 (${counts.GEN})` };
+    document.querySelectorAll('#newsStanceTabs .tab-pill').forEach(btn => { const s = btn.getAttribute('data-stance'); if (stanceLabels[s]) btn.textContent = stanceLabels[s]; });
 
-    const stanceLabels = {
-        ALL: `모든 논조 (${counts.ALL})`,
-        RISK: `🚨 리스크 (${counts.RISK})`,
-        SHIELD: `🎭 쉴드 (${counts.SHIELD})`,
-        PR: `🎺 언플 (${counts.PR})`,
-        GEN: `📰 중립 (${counts.GEN})`
-    };
-    document.querySelectorAll('#newsStanceTabs .tab-pill').forEach(btn => {
-        const s = btn.getAttribute('data-stance');
-        if (stanceLabels[s]) btn.textContent = stanceLabels[s];
-    });
+    document.getElementById('overviewNewsList').innerHTML = baseList.slice(0, 14).map(x => buildNewsRowHtml(x.item, x.res, true)).join('') || "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
 
-    document.getElementById('overviewNewsList').innerHTML =
-        baseList.slice(0, 14).map(x => buildNewsRowHtml(x.item, x.res, true)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
-
-    const deskFiltered = baseList.filter(x => {
-        if (activeNewsTopic !== 'ALL' && x.res.topic !== activeNewsTopic) return false;
-        if (activeNewsStance !== 'ALL' && x.res.cat !== activeNewsStance) return false;
-        return true;
-    });
+    const deskFiltered = baseList.filter(x => (activeNewsTopic === 'ALL' || x.res.topic === activeNewsTopic) && (activeNewsStance === 'ALL' || x.res.cat === activeNewsStance));
     document.getElementById('deskCountBadge').textContent = `${deskFiltered.length}건`;
-    document.getElementById('newsDeskList').innerHTML =
-        deskFiltered.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>해당 조건에 맞는 기사가 없습니다.</li>";
+    document.getElementById('newsDeskList').innerHTML = deskFiltered.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') || "<li class='feed-row' style='color:var(--muted);'>해당 조건에 맞는 기사가 없습니다.</li>";
 
     const topicOnly = baseList.filter(x => activeNewsTopic === 'ALL' || x.res.topic === activeNewsTopic);
     const riskRows = topicOnly.filter(x => x.res.cat === 'RISK');
@@ -486,12 +425,8 @@ function renderAllNewsViews() {
 
     document.getElementById('splitRiskBadge').textContent = `${riskRows.length}건`;
     document.getElementById('splitPrBadge').textContent = `${rightRows.length}건`;
-    document.getElementById('newsColRisk').innerHTML =
-        riskRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>해당 리스크 기사 없음</li>";
-    document.getElementById('newsColPr').innerHTML =
-        rightRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>해당 쉴드·언플 기사 없음</li>";
+    document.getElementById('newsColRisk').innerHTML = riskRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') || "<li class='feed-row' style='color:var(--muted);'>해당 리스크 기사 없음</li>";
+    document.getElementById('newsColPr').innerHTML = rightRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') || "<li class='feed-row' style='color:var(--muted);'>해당 쉴드·언플 기사 없음</li>";
 }
 
 function setNewsLayout(mode) {
@@ -501,22 +436,9 @@ function setNewsLayout(mode) {
     document.getElementById('btnNewsModeDesk').classList.toggle('active', mode === 'DESK');
     document.getElementById('btnNewsModeSplit').classList.toggle('active', mode === 'SPLIT');
 }
+function setNewsTopic(topic, btn) { activeNewsTopic = topic; btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); renderAllNewsViews(); }
+function setNewsStance(stance, btn) { activeNewsStance = stance; btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); renderAllNewsViews(); }
 
-function setNewsTopic(topic, btn) {
-    activeNewsTopic = topic;
-    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    renderAllNewsViews();
-}
-
-function setNewsStance(stance, btn) {
-    activeNewsStance = stance;
-    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    renderAllNewsViews();
-}
-
-// 📖 3단계 원클릭 본문 리더
 function highlightArticleParagraph(text, analysis) {
     const safe = escHtml(text);
     const terms = [];
@@ -524,7 +446,6 @@ function highlightArticleParagraph(text, analysis) {
     (analysis.risk_hits || []).forEach(k => terms.push({ k, cls: 'hl-risk' }));
     (analysis.pr_hits || []).forEach(k => terms.push({ k, cls: 'hl-pr' }));
     if (!terms.length) return safe;
-
     const uniqueMap = new Map();
     terms.forEach(t => { if (t.k && !uniqueMap.has(t.k)) uniqueMap.set(t.k, t.cls); });
     const sortedKeys = Array.from(uniqueMap.keys()).sort((a, b) => b.length - a.length);
@@ -533,219 +454,81 @@ function highlightArticleParagraph(text, analysis) {
 }
 
 function renderReaderPanel(item, data, allowVerdict = true) {
-    const res = classifyNewsItem(item);
-    const safeKey = escJsAttr(res.key);
+    const res = classifyNewsItem(item), safeKey = escJsAttr(res.key);
     const box = document.getElementById('readerContentBox');
     document.getElementById('readerEmptyState').style.display = 'none';
     box.style.display = 'block';
 
     if (!data || !data.ok) {
-        const errMsg = (data && data.error) ? data.error : '본문을 불러오지 못했습니다.';
-        box.innerHTML = `
-            <div class="reader-meta-bar">
-                <span><b>${escHtml(item.press)}</b> · ${escHtml(item.date)}</span>
-                <a class="btn btn-cyan" href="${escHtml(item.link)}" target="_blank">원문 직접 열기 ↗</a>
-            </div>
-            <div class="reader-headline">${escHtml(item.title)}</div>
-            ${item.snippet ? `<div style="font-size:0.86em; color:var(--sub); line-height:1.6; margin:10px 0; padding:10px; background:#0a0d14; border-radius:8px;">${escHtml(item.snippet)}</div>` : ''}
-            <div style="color:var(--amber); font-size:0.82em; padding:12px; background:var(--amber-dim); border-radius:8px; margin-top:8px;">
-                ⚠️ ${escHtml(errMsg)}
-            </div>`;
+        box.innerHTML = `<div class="reader-meta-bar"><span><b>${escHtml(item.press)}</b> · ${escHtml(item.date)}</span><a class="btn btn-cyan" href="${escHtml(item.link)}" target="_blank">원문 직접 열기 ↗</a></div><div class="reader-headline">${escHtml(item.title)}</div>${item.snippet ? `<div style="font-size:0.86em; color:var(--sub); line-height:1.6; margin:10px 0; padding:10px; background:#0a0d14; border-radius:8px;">${escHtml(item.snippet)}</div>` : ''}<div style="color:var(--amber); font-size:0.82em; padding:12px; background:var(--amber-dim); border-radius:8px; margin-top:8px;">⚠️ ${escHtml((data && data.error) || '본문을 불러오지 못했습니다.')}</div>`;
         return;
     }
-
     const ana = data.analysis || { risk_hits: [], shield_hits: [], pr_hits: [] };
-    const mkBadges = (arr, cls, emptyTxt) => arr.length
-        ? arr.map(k => `<span class="badge ${cls}">${escHtml(k)}</span>`).join('')
-        : `<span style="color:var(--muted);">${emptyTxt}</span>`;
-
+    const mkBadges = (arr, cls, emptyTxt) => arr.length ? arr.map(k => `<span class="badge ${cls}">${escHtml(k)}</span>`).join('') : `<span style="color:var(--muted);">${emptyTxt}</span>`;
     const parasHtml = (data.paragraphs || []).map(p => `<p>${highlightArticleParagraph(p, ana)}</p>`).join('');
-    const repTag = data.reporter ? `<span class="pill-muted">✍️ ${escHtml(data.reporter)}</span>` : '';
-    const engTag = data.engine ? `<span class="badge b-green" style="font-size:0.7em;">⚡ ${escHtml(data.engine)}</span>` : '';
+    const verdictHtml = allowVerdict ? `<div class="reader-verdict-bar"><span style="font-size:0.76em; color:var(--muted); font-weight:700;">본문 확인 후 이 기사만 판정 확정:</span><div style="display:flex; gap:5px; flex-wrap:wrap;"><button class="btn btn-red" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'RISK', ${item._idx})">🚨 리스크</button><button class="btn btn-purple" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'SHIELD', ${item._idx})">🎭 쉴드</button><button class="btn btn-gold" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'PR', ${item._idx})">🎺 언플</button><button class="btn" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'GEN', ${item._idx})">📰 중립</button><button class="btn btn-cyan" style="padding:3px 8px; font-size:0.74em;" onclick="restoreAutoNewsCat('${safeKey}', ${item._idx})">↺ 자동</button></div></div>` : '';
 
-    const verdictHtml = allowVerdict ? `
-        <div class="reader-verdict-bar">
-            <span style="font-size:0.76em; color:var(--muted); font-weight:700;">본문 확인 후 이 기사만 판정 확정:</span>
-            <div style="display:flex; gap:5px; flex-wrap:wrap;">
-                <button class="btn btn-red" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'RISK', ${item._idx})">🚨 리스크</button>
-                <button class="btn btn-purple" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'SHIELD', ${item._idx})">🎭 쉴드</button>
-                <button class="btn btn-gold" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'PR', ${item._idx})">🎺 언플</button>
-                <button class="btn" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'GEN', ${item._idx})">📰 중립</button>
-                <button class="btn btn-cyan" style="padding:3px 8px; font-size:0.74em;" onclick="restoreAutoNewsCat('${safeKey}', ${item._idx})">↺ 자동</button>
-            </div>
-        </div>` : '';
-
-    box.innerHTML = `
-        <div class="reader-meta-bar">
-            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                ${engTag}
-                <b>${escHtml(item.press)}</b>
-                ${repTag}
-                <span style="color:var(--muted);">${escHtml(item.date)}</span>
-            </div>
-            <div style="display:flex; gap:5px;">
-                <a class="btn btn-cyan" style="padding:3px 8px; font-size:0.75em;" href="${escHtml(data.resolved_url || item.link)}" target="_blank">원문 ↗</a>
-                <button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="closeArticleReader()">✕</button>
-            </div>
-        </div>
-        <div class="reader-headline">${escHtml(data.title || item.title)}</div>
-        <div class="reader-scan-box">
-            <div style="font-weight:700; color:#fff; margin-bottom:2px;">🔍 본문 논조 키워드 스캔 결과</div>
-            <div class="reader-hit-row"><span style="color:var(--red); font-weight:700; min-width:58px;">🚨 리스크</span>${mkBadges(ana.risk_hits, 'b-risk', '검출 없음')}</div>
-            <div class="reader-hit-row"><span style="color:var(--purple); font-weight:700; min-width:58px;">🎭 쉴드</span>${mkBadges(ana.shield_hits, 'b-purple', '검출 없음')}</div>
-            <div class="reader-hit-row"><span style="color:var(--amber); font-weight:700; min-width:58px;">🎺 홍보</span>${mkBadges(ana.pr_hits, 'b-pr', '검출 없음')}</div>
-        </div>
-        <div class="reader-body">${parasHtml}</div>
-        ${verdictHtml}
-    `;
+    box.innerHTML = `<div class="reader-meta-bar"><div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${data.engine ? `<span class="badge b-green" style="font-size:0.7em;">⚡ ${escHtml(data.engine)}</span>` : ''}<b>${escHtml(item.press)}</b>${data.reporter ? `<span class="pill-muted">✍️ ${escHtml(data.reporter)}</span>` : ''}<span style="color:var(--muted);">${escHtml(item.date)}</span></div><div style="display:flex; gap:5px;"><a class="btn btn-cyan" style="padding:3px 8px; font-size:0.75em;" href="${escHtml(data.resolved_url || item.link)}" target="_blank">원문 ↗</a><button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="closeArticleReader()">✕</button></div></div><div class="reader-headline">${escHtml(data.title || item.title)}</div><div class="reader-scan-box"><div style="font-weight:700; color:#fff; margin-bottom:2px;">🔍 본문 논조 키워드 스캔 결과</div><div class="reader-hit-row"><span style="color:var(--red); font-weight:700; min-width:58px;">🚨 리스크</span>${mkBadges(ana.risk_hits, 'b-risk', '검출 없음')}</div><div class="reader-hit-row"><span style="color:var(--purple); font-weight:700; min-width:58px;">🎭 쉴드</span>${mkBadges(ana.shield_hits, 'b-purple', '검출 없음')}</div><div class="reader-hit-row"><span style="color:var(--amber); font-weight:700; min-width:58px;">🎺 홍보</span>${mkBadges(ana.pr_hits, 'b-pr', '검출 없음')}</div></div><div class="reader-body">${parasHtml}</div>${verdictHtml}`;
 }
 
 async function openArticleReader(idx) {
-    const item = NEWS_ITEMS[idx];
-    if (!item) return;
-    switchView('news');
-    if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
-    activeReaderIdx = idx;
-    renderAllNewsViews();
+    const item = NEWS_ITEMS[idx]; if (!item) return;
+    switchView('news'); if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
+    activeReaderIdx = idx; renderAllNewsViews();
     await fetchAndRenderReader('news_' + idx, item, true);
 }
-
 async function openExternalReader(url, title, press, date) {
-    switchView('news');
-    if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
-    activeReaderIdx = null;
-    renderAllNewsViews();
-    const tempItem = { _idx: -1, link: url, read_url: url, title, pure_title: title, press, date, snippet: '' };
-    await fetchAndRenderReader('ext_' + url, tempItem, false);
+    switchView('news'); if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
+    activeReaderIdx = null; renderAllNewsViews();
+    await fetchAndRenderReader('ext_' + url, { _idx: -1, link: url, read_url: url, title, pure_title: title, press, date, snippet: '' }, false);
 }
-
 async function fetchAndRenderReader(cacheKey, item, allowVerdict) {
-    const pane = document.getElementById('newsReaderPane');
-    const box = document.getElementById('readerContentBox');
+    const pane = document.getElementById('newsReaderPane'), box = document.getElementById('readerContentBox');
     document.getElementById('readerEmptyState').style.display = 'none';
     box.style.display = 'block';
-
-    if (articleReaderCache[cacheKey]) {
-        renderReaderPanel(item, articleReaderCache[cacheKey], allowVerdict);
-        pane.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        return;
-    }
-
-    if (window.location.protocol === 'file:') {
-        renderReaderPanel(item, { ok: false, error: '로컬 HTML 파일(file://)에서는 본문 API를 호출할 수 없습니다. Vercel 주소에서 사용해 주세요.' }, allowVerdict);
-        return;
-    }
-
-    box.innerHTML = `
-        <div class="reader-empty" style="padding:56px 16px;">
-            <div style="font-size:1.8em; margin-bottom:10px;">⏳</div>
-            <div style="font-weight:700; color:var(--cyan);">3단계 원문 돌파 추출 중...</div>
-            <div style="font-size:0.78em; color:var(--muted); margin-top:6px;">${escHtml(item.press)} · ${escHtml(item.title)}</div>
-        </div>`;
+    if (articleReaderCache[cacheKey]) { renderReaderPanel(item, articleReaderCache[cacheKey], allowVerdict); pane.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
+    if (window.location.protocol === 'file:') { renderReaderPanel(item, { ok: false, error: '로컬 HTML(file://)에서는 본문 API를 호출할 수 없습니다.' }, allowVerdict); return; }
+    box.innerHTML = `<div class="reader-empty" style="padding:56px 16px;"><div style="font-size:1.8em; margin-bottom:10px;">⏳</div><div style="font-weight:700; color:var(--cyan);">3단계 원문 돌파 추출 중...</div><div style="font-size:0.78em; color:var(--muted); margin-top:6px;">${escHtml(item.press)} · ${escHtml(item.title)}</div></div>`;
     pane.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-
     try {
-        const readTarget = item.read_url || item.link;
-        const apiUrl = `${window.location.pathname}?action=read&url=${encodeURIComponent(readTarget)}&title=${encodeURIComponent(item.pure_title || item.title)}`;
-        const res = await fetch(apiUrl);
+        const res = await fetch(`${window.location.pathname}?action=read&url=${encodeURIComponent(item.read_url || item.link)}&title=${encodeURIComponent(item.pure_title || item.title)}`);
         const data = await res.json();
         articleReaderCache[cacheKey] = data;
         renderReaderPanel(item, data, allowVerdict);
-    } catch (e) {
-        renderReaderPanel(item, { ok: false, error: '본문 요청 중 네트워크 오류가 발생했습니다.' }, allowVerdict);
-    }
+    } catch (e) { renderReaderPanel(item, { ok: false, error: '본문 요청 중 네트워크 오류가 발생했습니다.' }, allowVerdict); }
 }
-
-function closeArticleReader() {
-    activeReaderIdx = null;
-    document.getElementById('readerContentBox').style.display = 'none';
-    document.getElementById('readerEmptyState').style.display = 'flex';
-    renderAllNewsViews();
-}
-
-function setManualNewsCat(key, cat, refreshIdx = null) {
-    manualNewsCats[key] = cat;
-    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
-    renderAllNewsViews();
-    if (refreshIdx !== null && articleReaderCache['news_' + refreshIdx]) {
-        renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache['news_' + refreshIdx], true);
-    }
-}
-
+function closeArticleReader() { activeReaderIdx = null; document.getElementById('readerContentBox').style.display = 'none'; document.getElementById('readerEmptyState').style.display = 'flex'; renderAllNewsViews(); }
+function setManualNewsCat(key, cat, refreshIdx = null) { manualNewsCats[key] = cat; localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats)); renderAllNewsViews(); if (refreshIdx !== null && articleReaderCache['news_' + refreshIdx]) renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache['news_' + refreshIdx], true); }
 function cycleNewsManualCat(key, curCat) {
-    const order = ['RISK', 'SHIELD', 'PR', 'GEN'];
-    const curManual = manualNewsCats[key];
+    const order = ['RISK', 'SHIELD', 'PR', 'GEN'], curManual = manualNewsCats[key];
     if (!curManual) manualNewsCats[key] = order[(order.indexOf(curCat) + 1) % order.length];
-    else {
-        const nextIdx = order.indexOf(curManual) + 1;
-        if (nextIdx >= order.length) delete manualNewsCats[key];
-        else manualNewsCats[key] = order[nextIdx];
-    }
-    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
-    renderAllNewsViews();
+    else { const n = order.indexOf(curManual) + 1; if (n >= order.length) delete manualNewsCats[key]; else manualNewsCats[key] = order[n]; }
+    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats)); renderAllNewsViews();
 }
-
-function restoreAutoNewsCat(key, refreshIdx = null) {
-    delete manualNewsCats[key];
-    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
-    renderAllNewsViews();
-    if (refreshIdx !== null && articleReaderCache['news_' + refreshIdx]) {
-        renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache['news_' + refreshIdx], true);
-    }
-}
-
+function restoreAutoNewsCat(key, refreshIdx = null) { delete manualNewsCats[key]; localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats)); renderAllNewsViews(); if (refreshIdx !== null && articleReaderCache['news_' + refreshIdx]) renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache['news_' + refreshIdx], true); }
 function renderNewsTags() {
-    const renderGrp = (type, elId, cls) => {
-        const el = document.getElementById(elId);
-        if (!el) return;
-        el.innerHTML = (userNewsKw[type] || []).map((kw, idx) =>
-            `<span class="kw-edit-tag ${cls}" onclick="removeNewsKw('${type}', ${idx})">${escHtml(kw)} ×</span>`
-        ).join('');
-    };
-    renderGrp('RISK', 'tagsRisk', 'b-risk');
-    renderGrp('SHIELD', 'tagsShield', 'b-purple');
-    renderGrp('PR', 'tagsPr', 'b-pr');
-    renderGrp('SPAM', 'tagsSpam', 'b-gen');
-}
-
-function addNewsKw(type) {
-    const idMap = { RISK: 'inputRiskKw', SHIELD: 'inputShieldKw', PR: 'inputPrKw', SPAM: 'inputSpamKw' };
-    const input = document.getElementById(idMap[type]);
-    if (!input) return;
-    input.value.trim().split(',').map(s => s.trim()).filter(Boolean).forEach(w => {
-        if (!userNewsKw[type].includes(w)) userNewsKw[type].unshift(w);
+    [['RISK', 'tagsRisk', 'b-risk'], ['SHIELD', 'tagsShield', 'b-purple'], ['PR', 'tagsPr', 'b-pr'], ['SPAM', 'tagsSpam', 'b-gen']].forEach(([t, id, cls]) => {
+        const el = document.getElementById(id); if (el) el.innerHTML = (userNewsKw[t] || []).map((kw, i) => `<span class="kw-edit-tag ${cls}" onclick="removeNewsKw('${t}', ${i})">${escHtml(kw)} ×</span>`).join('');
     });
-    input.value = '';
-    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
-    renderNewsTags();
-    renderAllNewsViews();
 }
-
-function removeNewsKw(type, idx) {
-    userNewsKw[type].splice(idx, 1);
-    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
-    renderNewsTags();
-    renderAllNewsViews();
+function addNewsKw(type) {
+    const input = document.getElementById({ RISK: 'inputRiskKw', SHIELD: 'inputShieldKw', PR: 'inputPrKw', SPAM: 'inputSpamKw' }[type]);
+    if (!input) return;
+    input.value.trim().split(',').map(s => s.trim()).filter(Boolean).forEach(w => { if (!userNewsKw[type].includes(w)) userNewsKw[type].unshift(w); });
+    input.value = ''; localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw)); renderNewsTags(); renderAllNewsViews();
 }
-
-function resetNewsDefault() {
-    localStorage.removeItem(NEWS_STORAGE_KEY);
-    localStorage.removeItem(MANUAL_NEWS_CAT_KEY);
-    manualNewsCats = {};
-    userNewsKw = JSON.parse(JSON.stringify(DEFAULT_NEWS_KW));
-    renderNewsTags();
-    renderAllNewsViews();
-}
+function removeNewsKw(type, idx) { userNewsKw[type].splice(idx, 1); localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw)); renderNewsTags(); renderAllNewsViews(); }
+function resetNewsDefault() { localStorage.removeItem(NEWS_STORAGE_KEY); localStorage.removeItem(MANUAL_NEWS_CAT_KEY); manualNewsCats = {}; userNewsKw = JSON.parse(JSON.stringify(DEFAULT_NEWS_KW)); renderNewsTags(); renderAllNewsViews(); }
 
 // =============================================================================
-// 📍 V27 백종원 1·3개월 기간별 발자취 연표 (전체 경로 리본 + 월별 그룹)
+// 📅 V28 백종원 스케줄 · 발자취 캘린더 (캘린더 중심 + 우측 인스펙터 + 하단 접이식)
 // =============================================================================
 const DEFAULT_STATUS_PINS = [
     {
         id: 'pin-duluth',
         date: '2026-12-05T09:00:00+09:00',
         dateLabel: '12/05(토) 09:00 KST · 현지 12/4 19:00',
-        loc: '🇺🇸 조지아 둘루스',
+        loc: '🇺🇸 둘루스 한신포차',
         title: '한신포차 둘루스점 깜짝 방문 (사은품 빽라면 1팩)',
         sub: '10월 원조·0.1마일 맞은편 출점 논란으로 취소했던 방문 일정 재추진',
         builtIn: true
@@ -754,8 +537,8 @@ const DEFAULT_STATUS_PINS = [
         id: 'pin-petition',
         date: '2026-12-07T09:00:00+09:00',
         dateLabel: '2026-12-07 (월)',
-        loc: '🇰🇷 국회 국민동의청원',
-        title: '오재나 김재환 PD 모욕죄 고소 남용 방지 청원 개시',
+        loc: '🇰🇷 국회 청원 개시',
+        title: '오재나 김재환 PD 모욕죄 고소 남용 방지 국민동의청원',
         sub: '목표 5만 명 · 예산경찰서 32개 댓글 공개 후속 입법 청원',
         builtIn: true
     },
@@ -763,12 +546,15 @@ const DEFAULT_STATUS_PINS = [
         id: 'pin-la-live',
         date: '2026-12-09T12:00:00+09:00',
         dateLabel: '2026-12-09 (수)',
-        loc: '🇺🇸 미국 LA · 유튜브',
+        loc: '🇺🇸 LA 푸드트럭 라방',
         title: '빽보이피자 LA 푸드트럭 유튜브 생중계 예고',
         sub: 'Mr. Paik 채널 스트림 테스트 포착 · 실시간 채팅창 개방 여부 주목',
         builtIn: true
     }
 ];
+
+const YT_STUDIO_SKIP_RE = /실시간\s*스트림|당면만둣국|Kimchi\s*Fried\s*Rice|Chapaguri|김치볶음밥|초간단\s*레시피|화보\s*영상/i;
+const STATUS_DC_REGEX = /근황|속보|목격|방문|출국|입국|둘루스|애틀랜타|조지아|미국|LA|엘에이|태국|방콕|상하이|청두|중국|인스타|라방|스트림|라이브|푸드트럭|팝업|미스터\s*파이크|파이크|한신포차|공항|실물|도착|현재|예정|취소/;
 
 function getStatusPins() {
     return [...DEFAULT_STATUS_PINS, ...loadStored(STATUS_PINS_KEY, [])];
@@ -776,126 +562,30 @@ function getStatusPins() {
 
 function computeDdayBadge(dateStr) {
     const target = new Date(dateStr);
-    if (isNaN(target.getTime())) return { label: '일정', cls: 't-upcoming', pillCls: 'b-gen' };
+    if (isNaN(target.getTime())) return { label: '일정', pillCls: 'b-gen' };
     const diffMs = target.getTime() - Date.now();
     const diffHours = Math.ceil(diffMs / 3600000);
     const diffDays = Math.ceil(diffMs / 86400000);
-
-    if (diffMs < -86400000) return { label: `D+${Math.abs(diffDays)} 경과`, cls: 't-done', pillCls: 'pill-muted' };
-    if (diffHours <= 24 && diffMs >= -86400000) {
-        if (diffHours > 0) return { label: `🔥 ${diffHours}시간 후`, cls: 't-urgent', pillCls: 'b-risk' };
-        return { label: '🔴 진행 중/당일', cls: 't-urgent', pillCls: 'b-risk' };
-    }
-    return { label: `D-${diffDays}`, cls: 't-upcoming', pillCls: 'b-gen' };
+    if (diffMs < -86400000) return { label: `D+${Math.abs(diffDays)}`, pillCls: 'pill-muted' };
+    if (diffHours <= 24 && diffMs >= -86400000) return { label: diffHours > 0 ? `🔥 ${diffHours}시간 후` : '🔴 오늘', pillCls: 'b-risk' };
+    return { label: `D-${diffDays}`, pillCls: 'b-gen' };
 }
 
-function renderStatusTimeline() {
-    document.getElementById('statusTimelineGrid').innerHTML = getStatusPins().map(p => {
-        const d = computeDdayBadge(p.date);
-        const delBtn = p.builtIn ? '' : `<button class="btn" style="padding:1px 6px; font-size:0.72em; color:var(--red);" onclick="removeCustomStatusPin('${escJsAttr(p.id)}')">✕</button>`;
-        return `
-        <div class="timeline-card ${d.cls}">
-            <div class="timeline-top">
-                <span style="color:var(--cyan); font-weight:700;">${escHtml(p.loc)}</span>
-                <div style="display:flex; align-items:center; gap:5px;">
-                    <span class="dday-pill ${d.pillCls}">${d.label}</span>
-                    ${delBtn}
-                </div>
-            </div>
-            <div class="timeline-title">${escHtml(p.title)}</div>
-            <div class="timeline-sub">${escHtml(p.dateLabel)} · ${escHtml(p.sub || '')}</div>
-        </div>`;
-    }).join('');
-}
-
-function addCustomStatusPin() {
-    const dateVal = document.getElementById('pinDateInput').value.trim();
-    const locVal = document.getElementById('pinLocInput').value.trim() || '📍 동선';
-    const titleVal = document.getElementById('pinTitleInput').value.trim();
-    if (!titleVal) { alert('일정 또는 목격 내용을 입력해 주세요.'); return; }
-
-    const custom = loadStored(STATUS_PINS_KEY, []);
-    custom.unshift({
-        id: 'pin_' + Date.now(),
-        date: dateVal ? (dateVal.includes('T') ? dateVal : dateVal + 'T12:00:00+09:00') : new Date().toISOString(),
-        dateLabel: dateVal || '수동 등록',
-        loc: locVal, title: titleVal, sub: '사용자 직접 핀', builtIn: false
-    });
-    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(custom));
-    document.getElementById('pinDateInput').value = '';
-    document.getElementById('pinLocInput').value = '';
-    document.getElementById('pinTitleInput').value = '';
-    renderStatusTimeline();
-}
-
-function removeCustomStatusPin(id) {
-    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(loadStored(STATUS_PINS_KEY, []).filter(p => p.id !== id)));
-    renderStatusTimeline();
-}
-
-function setStatusWindow(days) {
-    activeStatusWindow = days;
-    document.getElementById('btnStatus30d').classList.toggle('active', days === 30);
-    document.getElementById('btnStatus90d').classList.toggle('active', days === 90);
-    renderStatusRadar();
-}
-
-function setMovementSource(src, btn) {
-    activeMovementSource = src;
-    document.querySelectorAll('#movementSourceTabs .tab-pill').forEach(b => {
-        b.classList.toggle('active', b.getAttribute('data-src') === src);
-    });
-    renderStatusMovements();
-}
-
-function setMovementRegion(reg, btn) {
-    activeMovementRegion = reg;
-    document.querySelectorAll('#movementRegionTabs .tab-pill').forEach(b => {
-        b.classList.toggle('active', b.getAttribute('data-reg') === reg);
-    });
-    renderStatusMovements();
-}
-
-function jumpToMonthOrRegion(monthKey, region) {
-    if (activeMovementRegion !== 'ALL' && activeMovementRegion !== region) {
-        setMovementRegion('ALL');
-    }
-    const el = document.getElementById('month-block-' + monthKey);
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-// 🎬 V27: 유튜브 출장·현장 영상 도시명 정밀 추출 (스튜디오 요리·빈 테스트 스트림 제외)
-const YT_STUDIO_SKIP_RE = /실시간\s*스트림|당면만둣국|Kimchi\s*Fried\s*Rice|Chapaguri|김치볶음밥|초간단\s*레시피|화보\s*영상/i;
-
-function parseYoutubeFootprintLocation(title, chKey) {
-    // 1) 국내 일일 피자 배달 (미국 피자 오분류 방지 최우선)
-    if (/피자\s*배달\s*알바|일일\s*배달|라이더/.test(title)) {
-        return { region: 'KR', event: '🇰🇷 국내 빽보이피자 일일배달', short_loc: '🇰🇷 국내배달' };
-    }
-    // 2) [출장 중 배고파_도시] 또는 [Global Street Food_도시] 패턴 정밀 추출
+function parseYoutubeFootprintLocation(title) {
+    if (/피자\s*배달\s*알바|일일\s*배달|라이더/.test(title)) return { region: 'KR', event: '🇰🇷 국내 빽보이피자 일일배달', short_loc: '🇰🇷 국내배달' };
     if (/일본|오사카|Osaka|토레토레|도쿄|Tokyo/i.test(title)) {
         const city = /토레토레/.test(title) ? '토레토레시장' : (/도쿄|Tokyo/i.test(title) ? '도쿄' : '오사카');
         return { region: 'JP', event: `🇯🇵 일본 ${city} 출장`, short_loc: `🇯🇵 ${city}` };
     }
-    if (/타이베이|대만|Taipei|Taiwan/i.test(title)) {
-        return { region: 'TW', event: '🇹🇼 대만 타이베이 출장', short_loc: '🇹🇼 타이베이' };
-    }
-    if (/토론토|캐나다|Toronto|Canada/i.test(title)) {
-        return { region: 'CA', event: '🇨🇦 캐나다 토론토 출장', short_loc: '🇨🇦 토론토' };
-    }
+    if (/타이베이|대만|Taipei|Taiwan/i.test(title)) return { region: 'TW', event: '🇹🇼 대만 타이베이 출장', short_loc: '🇹🇼 타이베이' };
+    if (/토론토|캐나다|Toronto|Canada/i.test(title)) return { region: 'CA', event: '🇨🇦 캐나다 토론토 출장', short_loc: '🇨🇦 토론토' };
     if (/청두|상하이|광저우|중국|Chengdu|Shanghai/i.test(title)) {
         const city = /상하이|Shanghai/i.test(title) ? '상하이' : '청두';
         return { region: 'CN', event: `🇨🇳 중국 ${city} 출장`, short_loc: `🇨🇳 ${city}` };
     }
-    if (/태국|방콕|Bangkok|Thailand/i.test(title)) {
-        return { region: 'SEA', event: '🇹🇭 태국 방콕 출장', short_loc: '🇹🇭 방콕' };
-    }
-    if (/이탈리아|유럽|독일|런던|파리|Italy/i.test(title)) {
-        return { region: 'EU', event: '🇪🇺 유럽 현지 출장', short_loc: '🇪🇺 유럽' };
-    }
-    if (/LA|로스앤젤레스|미국|둘루스|Duluth|BBQ\s*Pizza\s*in\s*LA/i.test(title)) {
-        return { region: 'US', event: '🇺🇸 미국 LA 피자·현장', short_loc: '🇺🇸 LA피자' };
-    }
+    if (/태국|방콕|Bangkok|Thailand/i.test(title)) return { region: 'SEA', event: '🇹🇭 태국 방콕 출장', short_loc: '🇹🇭 방콕' };
+    if (/이탈리아|유럽|독일|런던|파리|Italy/i.test(title)) return { region: 'EU', event: '🇪🇺 유럽 현지 출장', short_loc: '🇪🇺 유럽' };
+    if (/LA|로스앤젤레스|미국|둘루스|Duluth|BBQ\s*Pizza\s*in\s*LA/i.test(title)) return { region: 'US', event: '🇺🇸 미국 LA 피자·현장', short_loc: '🇺🇸 LA피자' };
     if (/통영|창녕|산토끼|예산|대구/.test(title)) {
         const spot = /통영/.test(title) ? '통영' : (/창녕|산토끼/.test(title) ? '창녕' : (/예산/.test(title) ? '예산' : '대구'));
         return { region: 'KR', event: `🇰🇷 국내 ${spot} 촬영`, short_loc: `🇰🇷 ${spot}` };
@@ -904,553 +594,692 @@ function parseYoutubeFootprintLocation(title, chKey) {
 }
 
 function collectYoutubeFootprints() {
-    const out = [];
-    const nowMs = Date.now();
-    const targetKeys = ['PAIK', 'MRPAIK', 'NOW'];
-
-    YT_CHANNELS.filter(c => targetKeys.includes(c.key)).forEach(ch => {
+    const out = [], nowMs = Date.now();
+    YT_CHANNELS.filter(c => ['PAIK', 'MRPAIK', 'NOW'].includes(c.key)).forEach(ch => {
         (ch.videos || []).forEach(v => {
             const ageMin = Number(v._age_min);
-            if (!ageMin || ageMin > 95 * 1440) return;
+            if (!ageMin || ageMin > 100 * 1440) return;
             const title = (v.title || '').replace(/^\[Shorts\]\s*/i, '').trim();
             if (!title || YT_STUDIO_SKIP_RE.test(title)) return;
-
-            const locInfo = parseYoutubeFootprintLocation(title, ch.key);
+            const locInfo = parseYoutubeFootprintLocation(title);
             if (!locInfo) return;
-
-            const daysAgo = Math.max(0, Math.floor(ageMin / 1440));
             const ts = Math.floor((nowMs - ageMin * 60000) / 1000);
             const dt = new Date(ts * 1000);
-            const yyyy = dt.getFullYear();
-            const mm = String(dt.getMonth() + 1).padStart(2, '0');
-            const dd = String(dt.getDate()).padStart(2, '0');
-
+            const isoDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
             out.push({
-                kind: 'YT',
-                vid: v.vid,
-                region: locInfo.region,
-                event: locInfo.event,
-                short_loc: locInfo.short_loc,
-                title,
-                snippet: `${ch.name} · ${v.date} 업로드 · 조회수 ${v.views}`,
-                press: ch.name,
-                link: v.link,
-                read_url: v.link,
-                date_short: `${yyyy}.${mm}.${dd}`,
-                month_key: `${yyyy}-${mm}`,
-                _ts: ts,
-                days_ago: daysAgo,
-                count: 1,
-                press_list: [ch.name],
-                sources: ['YT']
+                kind: 'YT', vid: v.vid, region: locInfo.region, event: locInfo.event, short_loc: locInfo.short_loc,
+                title, snippet: `${ch.name} · ${v.date} 업로드 · 조회수 ${v.views}`,
+                press: ch.name, link: v.link, read_url: v.link,
+                isoDate, date_short: isoDate.replace(/-/g, '.'), _ts: ts,
+                days_ago: Math.max(0, Math.floor(ageMin / 1440)), count: 1, press_list: [ch.name], sources: ['YT']
             });
         });
     });
     return out;
 }
 
-// 🗺️ V27 기간 전체 발자취 경로 리본 + 월별 그룹 연표 렌더링
-function renderStatusMovements() {
+function getAllCalendarEvents() {
     const qLow = activeKeywordFilter.toLowerCase();
-    const pressItems = (STATUS_FEEDS.movements || []).map(m => ({
-        ...m,
-        month_key: m.month_key || (m.date_short || '').slice(0, 7).replace('.', '-'),
-        short_loc: m.short_loc || m.event
-    }));
-    const ytItems = collectYoutubeFootprints();
-    const allItems = [...pressItems, ...ytItems].sort((a, b) => (b._ts || 0) - (a._ts || 0));
+    const events = [];
 
-    // 1) 기간 + 검색어 + 출처 필터
-    const inWindowBySrc = allItems.filter(m => {
-        if (m.days_ago > activeStatusWindow) return false;
-        if (activeMovementSource !== 'ALL' && m.kind !== activeMovementSource) return false;
+    // 1) 예정/사용자 핀
+    getStatusPins().forEach(p => {
+        const isoDate = String(p.date || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
+        const ts = Math.floor(new Date(p.date).getTime() / 1000) || 0;
+        events.push({
+            kind: 'PIN', id: p.id, builtIn: !!p.builtIn, region: 'PIN',
+            event: p.loc, short_loc: p.loc, title: p.title, snippet: p.sub || '',
+            dateLabel: p.dateLabel || isoDate, rawDate: p.date,
+            isoDate, date_short: isoDate.replace(/-/g, '.'), _ts: ts, count: 1
+        });
+    });
+
+    // 2) 언론 포착 동선
+    (STATUS_FEEDS.movements || []).forEach(m => {
+        const isoDate = String(m.date_short || '').replace(/\./g, '-').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
+        events.push({
+            ...m, kind: 'PRESS', isoDate, short_loc: m.short_loc || m.event
+        });
+    });
+
+    // 3) 유튜브 출장·현장 영상
+    collectYoutubeFootprints().forEach(v => events.push(v));
+
+    // 필터 적용
+    return events.filter(ev => {
+        if (activeCalSource !== 'ALL' && ev.kind !== activeCalSource) return false;
         if (qLow) {
-            const hay = `${m.event || ''} ${m.short_loc || ''} ${m.title || ''} ${m.snippet || ''} ${m.press || ''}`.toLowerCase();
+            const hay = `${ev.event || ''} ${ev.short_loc || ''} ${ev.title || ''} ${ev.snippet || ''} ${ev.press || ''}`.toLowerCase();
             if (!hay.includes(qLow)) return false;
         }
         return true;
-    });
+    }).sort((a, b) => (b._ts || 0) - (a._ts || 0));
+}
 
-    // 출처 탭 카운트 갱신 (기간 내 전체 기준)
-    const inWindowAll = allItems.filter(m => m.days_ago <= activeStatusWindow);
-    const pressCnt = inWindowAll.filter(m => m.kind === 'PRESS').length;
-    const ytCnt = inWindowAll.filter(m => m.kind === 'YT').length;
-    const srcLabels = {
-        ALL: `전체 발자취 (${inWindowAll.length})`,
-        PRESS: `📰 실제 보도·포착 (${pressCnt})`,
-        YT: `🎬 유튜브 출장 (${ytCnt})`
-    };
-    document.querySelectorAll('#movementSourceTabs .tab-pill').forEach(btn => {
-        const s = btn.getAttribute('data-src');
-        if (srcLabels[s]) btn.textContent = srcLabels[s];
-    });
+// V28: #view-status 내부를 캘린더 중심 UI 껍데기로 동적 구성 (index.py 무수정 호환)
+function ensureStatusCalendarShell() {
+    const sec = document.getElementById('view-status');
+    if (!sec || sec.getAttribute('data-v28-ready') === '1') return;
+    sec.setAttribute('data-v28-ready', '1');
 
-    // 지역 탭 카운트 갱신
-    const regCounts = { ALL: inWindowBySrc.length, US: 0, JP: 0, CN: 0, SEA: 0, TW: 0, EU: 0, CA: 0, KR: 0 };
-    inWindowBySrc.forEach(m => { if (regCounts[m.region] !== undefined) regCounts[m.region]++; });
-    const regLabels = {
-        ALL: `전체 (${regCounts.ALL})`,
-        US: `🇺🇸미국 (${regCounts.US})`,
-        JP: `🇯🇵일본 (${regCounts.JP})`,
-        CN: `🇨🇳중국 (${regCounts.CN})`,
-        SEA: `🇹🇭동남아 (${regCounts.SEA})`,
-        TW: `🇹🇼대만 (${regCounts.TW})`,
-        EU: `🇪🇺유럽 (${regCounts.EU})`,
-        CA: `🇨🇦캐나다 (${regCounts.CA})`,
-        KR: `🇰🇷국내 (${regCounts.KR})`
-    };
-    document.querySelectorAll('#movementRegionTabs .tab-pill').forEach(btn => {
-        const r = btn.getAttribute('data-reg');
-        if (regLabels[r]) btn.textContent = regLabels[r];
-    });
-
-    // 2) 🧭 기간 전체 발자취 경로 리본 (컷오프 해제 · 연속 동일 거점만 압축해 30일/90일 전체 흐름 표시)
-    const routeNodes = [];
-    inWindowBySrc.forEach(m => {
-        const lbl = m.short_loc || m.event;
-        const prev = routeNodes[routeNodes.length - 1];
-        // 바로 직전 거점과 같고 4일 이내면 합침 (단, 며칠 뒤 다시 방문했으면 별도 발자취로 표시!)
-        if (prev && prev.short_loc === lbl && Math.abs(prev.days_ago - m.days_ago) <= 4) {
-            return;
-        }
-        routeNodes.push({
-            short_loc: lbl,
-            date: (m.date_short || '').slice(5),
-            month_key: m.month_key,
-            region: m.region,
-            days_ago: m.days_ago,
-            isYt: m.kind === 'YT'
-        });
-    });
-
-    const periodLabel = activeStatusWindow === 30 ? '최근 1개월 (30일)' : '최근 3개월 (90일)';
-    const firstDate = routeNodes.length ? routeNodes[routeNodes.length - 1].date : '-';
-    const lastDate = routeNodes.length ? routeNodes[0].date : '-';
-    document.getElementById('routeRibbonTitle').textContent =
-        `🧭 ${periodLabel} 전체 발자취 경로 · ${routeNodes.length}개 거점 (${firstDate} ~ ${lastDate} · 최신 → 과거순)`;
-
-    document.getElementById('statusRouteRibbon').innerHTML = routeNodes.length
-        ? routeNodes.map((n, i) => `
-            ${i > 0 ? '<span class="route-arrow">◀</span>' : ''}
-            <span class="route-node ${n.isYt ? 'node-yt' : ''}" title="${n.isYt ? '유튜브 출장 영상' : '언론 포착'} · 클릭 시 해당 월로 이동" onclick="jumpToMonthOrRegion('${escJsAttr(n.month_key)}', '${n.region}')">
-                <span>${escHtml(n.short_loc)}</span>
-                <span style="color:var(--muted); font-weight:500;">${escHtml(n.date)}</span>
-            </span>`).join('')
-        : `<span style="font-size:0.75em; color:var(--muted);">최근 ${activeStatusWindow}일 내 포착된 이동 경로가 없습니다.</span>`;
-
-    // 3) 지역 필터 적용 후 월별(YYYY-MM) 그룹핑 연표 렌더링
-    const visible = inWindowBySrc.filter(m => activeMovementRegion === 'ALL' || m.region === activeMovementRegion);
-    document.getElementById('statusMovementBadge').textContent = `포착 ${visible.length}건 (${activeStatusWindow}일)`;
-
-    const container = document.getElementById('statusMonthlyTimeline');
-    if (!visible.length) {
-        container.innerHTML = `<div style="text-align:center; padding:36px; color:var(--muted);">최근 ${activeStatusWindow}일 내 해당 조건의 발자취가 없습니다.</div>`;
-        return inWindowAll.length;
-    }
-
-    const monthMap = new Map();
-    visible.forEach(m => {
-        const mk = m.month_key || '기타';
-        if (!monthMap.has(mk)) monthMap.set(mk, []);
-        monthMap.get(mk).push(m);
-    });
-
-    const monthKeys = Array.from(monthMap.keys()).sort((a, b) => b.localeCompare(a));
-    container.innerHTML = monthKeys.map(mk => {
-        const items = monthMap.get(mk);
-        const [yy, mm] = mk.split('-');
-        const monthTitle = (yy && mm) ? `📅 ${yy}년 ${parseInt(mm, 10)}월 (${items.length}건)` : `📅 ${mk} (${items.length}건)`;
-        const uniqueStops = Array.from(new Set(items.map(x => x.short_loc || x.event))).slice(0, 7).join(' · ');
-
-        const cardsHtml = items.map(m => {
-            const isYt = m.kind === 'YT';
-            const dayStr = m.days_ago === 0 ? '오늘' : `${m.days_ago}일 전`;
-            const extraTag = isYt
-                ? `<span class="badge b-green" style="font-size:0.72em;">🎬 유튜브</span>`
-                : (m.count > 1 ? `<span class="cluster-count-pill" title="${escHtml((m.press_list || []).join(', '))}">+${m.count - 1}건 압축</span>` : buildSourcePillHtml(m.sources));
-
-            const pressTail = isYt
-                ? `📺 ${m.press}`
-                : ((m.press_list && m.press_list.length > 1) ? `📰 ${m.press_list.slice(0, 3).join(' · ')}` : `📰 ${m.press}`);
-
-            const actionBtn = isYt
-                ? `<button class="btn" style="padding:2px 8px; font-size:0.74em; background:var(--green-dim); color:var(--green); border-color:rgba(16,185,129,0.45);" onclick="playInlineVideo('${m.vid}', '${escJsAttr(m.title)}')">▶ 바로재생</button>`
-                : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.74em;" onclick="openExternalReader('${escJsAttr(m.read_url || m.link)}', '${escJsAttr(m.title)}', '${escJsAttr(m.press)}', '${escJsAttr(m.date_short)}')">📖 본문</button>`;
-
-            return `
-            <div class="fp-card reg-${escHtml(m.region)} ${isYt ? 'fp-yt' : ''}">
-                <div class="fp-top">
-                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                        <span class="badge b-topic" style="color:#f1f5f9;">${escHtml(m.event)}</span>
-                        ${extraTag}
+    sec.innerHTML = `
+        <div class="panel" style="border-color:rgba(56,189,248,0.45); padding:16px;">
+            <div class="cal-toolbar">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span class="panel-title">📅 백종원 스케줄 · 발자취 캘린더</span>
+                    <div class="tab-pills" id="statusModeTabs">
+                        <button class="tab-pill active" data-mode="MONTH" onclick="setStatusViewMode('MONTH')">📅 월간 캘린더</button>
+                        <button class="tab-pill" data-mode="QUARTER" onclick="setStatusViewMode('QUARTER')">🗓️ 3개월 한눈에</button>
+                        <button class="tab-pill" data-mode="TIMELINE" onclick="setStatusViewMode('TIMELINE')">🧭 큰 시간순 연표</button>
                     </div>
-                    <span style="color:var(--amber); font-weight:700;">${escHtml(m.date_short)} · ${dayStr}</span>
                 </div>
-                <a class="fp-title" href="${escHtml(m.link)}" target="_blank">${escHtml(m.title)}</a>
-                ${m.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(m.snippet)}</div>` : ''}
-                <div class="fp-foot">
-                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(pressTail)}</span>
-                    ${actionBtn}
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <div class="tab-pills" id="calSourceTabs">
+                        <button class="tab-pill active" data-src="ALL" onclick="setCalSource('ALL')">전체</button>
+                        <button class="tab-pill" data-src="PIN" onclick="setCalSource('PIN')">📌 예정</button>
+                        <button class="tab-pill" data-src="PRESS" onclick="setCalSource('PRESS')">📰 언론포착</button>
+                        <button class="tab-pill" data-src="YT" onclick="setCalSource('YT')">🎬 유튜브</button>
+                    </div>
+                    <button class="btn btn-cyan" style="padding:4px 10px; font-size:0.76em;" onclick="openPinDrawerForDate()">+ 일정·동선 핀 추가</button>
                 </div>
-            </div>`;
+            </div>
+
+            <!-- 핀 추가 인라인 드로어 -->
+            <div id="pinAddDrawer" class="drawer-panel" style="margin-bottom:12px;">
+                <div class="kw-input-row" style="flex-wrap:wrap;">
+                    <input type="date" id="pinDateInput" class="kw-input" style="max-width:165px;">
+                    <input type="text" id="pinLocInput" class="kw-input" style="max-width:170px;" placeholder="거점 (예: 🇺🇸 LA / 🇰🇷 예산)">
+                    <input type="text" id="pinTitleInput" class="kw-input" placeholder="일정·목격·행적 내용 입력">
+                    <button class="btn btn-cyan" onclick="addCustomStatusPin()">+ 캘린더에 저장</button>
+                </div>
+            </div>
+
+            <!-- 메인 2분할: 좌측 큰 캘린더(or 연표) + 우측 날짜 상세 인스펙터 -->
+            <div class="cal-shell">
+                <div>
+                    <!-- 월간/연표 전용 서브 네비 -->
+                    <div id="calSubNavBar" class="cal-toolbar" style="margin-bottom:10px;"></div>
+                    <div id="calMainStage" class="cal-grid-wrap"></div>
+                </div>
+                <aside id="calInspectorPane" class="panel cal-inspector" style="padding:14px; background:#0b0f17; border-color:rgba(56,189,248,0.3);"></aside>
+            </div>
+
+            <!-- 하단 간소화 접이식 보조 바 (평소엔 1줄로 접힘) -->
+            <div class="status-extra-bar">
+                <div class="status-extra-head">
+                    <span style="font-size:0.78em; font-weight:700; color:var(--muted);">🧰 보조 레이더 (클릭해 펼치기/접기)</span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;" id="statusExtraButtons">
+                        <button class="btn" data-extra="DC" onclick="toggleExtraPanel('DC')">🦅 골갤 목격 <b id="extraDcCnt">0</b></button>
+                        <button class="btn" data-extra="SNS" onclick="toggleExtraPanel('SNS')">☕ 카페·블로그 <b id="extraSnsCnt">0</b></button>
+                        <button class="btn" data-extra="TREND" onclick="toggleExtraPanel('TREND')">📊 네이버 검색 트렌드</button>
+                        <button class="btn" data-extra="LAUNCHER" onclick="toggleExtraPanel('LAUNCHER')">🛰️ 해외 SNS 런처</button>
+                    </div>
+                </div>
+                <div id="statusExtraBody" class="status-extra-body" style="display:none;"></div>
+            </div>
+        </div>
+    `;
+}
+
+function setStatusViewMode(mode) {
+    statusViewMode = mode;
+    document.querySelectorAll('#statusModeTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === mode));
+    renderStatusRadar();
+}
+
+function setCalSource(src) {
+    activeCalSource = src;
+    document.querySelectorAll('#calSourceTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-src') === src));
+    renderStatusRadar();
+}
+
+function setTimelineDays(days) {
+    activeTimelineDays = days;
+    renderStatusRadar();
+}
+
+function shiftCalMonth(delta) {
+    calMonth += delta;
+    if (calMonth < 1) { calMonth = 12; calYear--; }
+    else if (calMonth > 12) { calMonth = 1; calYear++; }
+    renderStatusRadar();
+}
+
+function jumpCalMonth(y, m) {
+    calYear = y;
+    calMonth = m;
+    if (statusViewMode !== 'MONTH') setStatusViewMode('MONTH');
+    else renderStatusRadar();
+}
+
+function selectCalDate(isoDate) {
+    selectedCalDate = (selectedCalDate === isoDate) ? '' : isoDate;
+    if (selectedCalDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedCalDate)) {
+        const [yy, mm] = selectedCalDate.split('-').map(Number);
+        if (statusViewMode === 'MONTH' && (calYear !== yy || calMonth !== mm)) {
+            calYear = yy; calMonth = mm;
+        }
+    }
+    renderStatusRadar();
+}
+
+function jumpToPinDate(isoDate) {
+    if (!isoDate) return;
+    const [yy, mm] = isoDate.split('-').map(Number);
+    calYear = yy; calMonth = mm;
+    selectedCalDate = isoDate;
+    if (statusViewMode === 'TIMELINE') setStatusViewMode('MONTH');
+    else renderStatusRadar();
+}
+
+function openPinDrawerForDate(prefillIso) {
+    const dr = document.getElementById('pinAddDrawer');
+    if (!dr) return;
+    dr.style.display = 'block';
+    const dIn = document.getElementById('pinDateInput');
+    if (dIn) dIn.value = prefillIso || selectedCalDate || getTodayIso();
+    const tIn = document.getElementById('pinTitleInput');
+    if (tIn) tIn.focus();
+}
+
+function addCustomStatusPin() {
+    const dateVal = document.getElementById('pinDateInput').value.trim() || getTodayIso();
+    const locVal = document.getElementById('pinLocInput').value.trim() || '📍 동선';
+    const titleVal = document.getElementById('pinTitleInput').value.trim();
+    if (!titleVal) { alert('일정 또는 목격 내용을 입력해 주세요.'); return; }
+
+    const custom = loadStored(STATUS_PINS_KEY, []);
+    custom.unshift({
+        id: 'pin_' + Date.now(),
+        date: dateVal.includes('T') ? dateVal : dateVal + 'T12:00:00+09:00',
+        dateLabel: dateVal, loc: locVal, title: titleVal, sub: '사용자 직접 등록', builtIn: false
+    });
+    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(custom));
+    document.getElementById('pinTitleInput').value = '';
+    document.getElementById('pinLocInput').value = '';
+    document.getElementById('pinAddDrawer').style.display = 'none';
+    jumpToPinDate(dateVal.slice(0, 10));
+}
+
+function removeCustomStatusPin(id) {
+    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(loadStored(STATUS_PINS_KEY, []).filter(p => p.id !== id)));
+    renderStatusRadar();
+}
+
+function buildSingleMonthHtml(year, month, eventsByDate, compact) {
+    const todayIso = getTodayIso();
+    const firstDay = new Date(year, month - 1, 1).getDay();
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const maxPills = compact ? 2 : 3;
+
+    let monthEventCount = 0;
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push('<div class="cal-cell cal-empty"></div>');
+
+    for (let day = 1; day <= daysInMonth; day++) {
+        const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const dow = (firstDay + day - 1) % 7;
+        const dayEvs = eventsByDate.get(iso) || [];
+        monthEventCount += dayEvs.length;
+
+        const isToday = iso === todayIso;
+        const isSel = iso === selectedCalDate;
+        const dowCls = dow === 0 ? 'sun' : (dow === 6 ? 'sat' : '');
+
+        // 같은 날에는 PIN 우선, 그다음 언론포착, 유튜브 순으로 정렬
+        const sorted = [...dayEvs].sort((a, b) => {
+            const rank = { PIN: 0, PRESS: 1, YT: 2 };
+            return (rank[a.kind] ?? 3) - (rank[b.kind] ?? 3);
+        });
+
+        const pillsHtml = sorted.slice(0, maxPills).map(ev => {
+            if (ev.kind === 'PIN') {
+                return `<div class="cal-pill pill-pin" title="${escHtml(ev.title)}">📌 ${escHtml(ev.short_loc)}</div>`;
+            }
+            if (ev.kind === 'YT') {
+                return `<div class="cal-pill pill-yt" title="${escHtml(ev.title)}">🎬 ${escHtml(ev.short_loc)}</div>`;
+            }
+            const cntSuffix = ev.count > 1 ? ` +${ev.count - 1}` : '';
+            return `<div class="cal-pill pill-press reg-${escHtml(ev.region)}" title="${escHtml(ev.title)}">${escHtml(ev.short_loc)}${cntSuffix}</div>`;
         }).join('');
 
-        return `
-        <div class="month-block" id="month-block-${escHtml(mk)}">
-            <div class="month-header-bar">
-                <span class="month-header-title">${monthTitle}</span>
-                <span class="month-header-stops">${escHtml(uniqueStops)}</span>
+        const moreHtml = sorted.length > maxPills
+            ? `<div class="cal-more">+${sorted.length - maxPills}건 더보기</div>`
+            : '';
+
+        cells.push(`
+            <div class="cal-cell ${compact ? 'compact' : ''} ${isToday ? 'cal-today' : ''} ${isSel ? 'cal-selected' : ''}" onclick="selectCalDate('${iso}')">
+                <div class="cal-cell-top ${dowCls}">
+                    <span>${day}</span>
+                    ${isToday ? '<span class="cal-today-tag">오늘</span>' : (dayEvs.length ? `<span style="font-size:0.8em; color:var(--muted);">${dayEvs.length}건</span>` : '')}
+                </div>
+                ${pillsHtml}
+                ${moreHtml}
+            </div>`);
+    }
+
+    const headHtml = compact ? `
+        <div class="cal-month-block-head">
+            <span style="font-size:0.98em; font-weight:900; color:#fff;">📅 ${year}년 ${month}월</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+                <span class="badge b-gen">${monthEventCount}건 포착</span>
+                <button class="btn" style="padding:2px 8px; font-size:0.72em;" onclick="jumpCalMonth(${year}, ${month})">크게 보기 ↗</button>
             </div>
-            <div class="footprint-card-grid" style="max-height:none; overflow:visible; padding-right:0;">${cardsHtml}</div>
-        </div>`;
-    }).join('');
+        </div>` : '';
 
-    return inWindowAll.length;
-}
-
-// 📊 네이버 DataLab 검색어 트렌드 SVG 그래프 (30일 / 90일 토글 연동)
-function renderNaverTrendChart() {
-    const trend = STATUS_FEEDS.trend || { ok: false, series: [] };
-    const badge = document.getElementById('trendStatusBadge');
-    const wrap = document.getElementById('naverTrendChartWrap');
-
-    if (!trend.ok || !Array.isArray(trend.series) || !trend.series.length) {
-        badge.className = 'badge b-pr';
-        badge.textContent = trend.reason === 'no_key' ? 'NCP 키 미설정' : `미연동 (${trend.reason || '권한확인'})`;
-        wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:10px 4px;">
-            💡 NCP NAVER API HUB 앱 설정에서 <b>검색어트렌드(DataLab Search Trend API)</b>가 체크되어 있으면 최근 30일·90일 검색량 추이 그래프가 자동 표시됩니다.
-        </div>`;
-        return;
-    }
-
-    const baseDates = (trend.series[0].data || []).map(d => d.period);
-    const totalLen = baseDates.length;
-    if (totalLen < 2) {
-        wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:10px;">트렌드 데이터가 부족합니다.</div>`;
-        return;
-    }
-
-    const sliceCount = Math.min(activeStatusWindow, totalLen);
-    const dates = baseDates.slice(-sliceCount);
-    const dateIdxMap = new Map(dates.map((d, i) => [d, i]));
-
-    const colors = ['#38bdf8', '#fbbf24', '#ff4d6d'];
-    const seriesValues = trend.series.slice(0, 3).map((s) => {
-        const vals = new Array(dates.length).fill(0);
-        (s.data || []).forEach(pt => {
-            const idx = dateIdxMap.get(pt.period);
-            if (idx !== undefined) vals[idx] = Number(pt.ratio) || 0;
-        });
-        let maxV = -1, maxIdx = 0;
-        vals.forEach((v, i) => { if (v > maxV) { maxV = v; maxIdx = i; } });
-        return { title: s.title, vals, maxV: Math.max(0, maxV), peakDate: dates[maxIdx] || '' };
-    });
-
-    const W = 820, H = 150, padL = 30, padR = 14, padT = 14, padB = 24;
-    const plotW = W - padL - padR, plotH = H - padT - padB;
-    const xAt = (i) => padL + (i / Math.max(1, dates.length - 1)) * plotW;
-    const yAt = (v) => padT + plotH - (Math.min(100, Math.max(0, v)) / 100) * plotH;
-
-    let gridSvg = '';
-    [0, 25, 50, 75, 100].forEach(val => {
-        const y = yAt(val).toFixed(1);
-        gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2738" stroke-dasharray="3,3" stroke-width="1"/>`;
-        gridSvg += `<text x="${padL - 5}" y="${Number(y) + 3}" fill="#64748b" font-size="9" text-anchor="end">${val}</text>`;
-    });
-
-    const tickIdxs = Array.from(new Set([0, Math.floor((dates.length - 1) / 3), Math.floor(((dates.length - 1) * 2) / 3), dates.length - 1]));
-    let xAxisSvg = '';
-    tickIdxs.forEach(i => {
-        const x = xAt(i).toFixed(1);
-        xAxisSvg += `<text x="${x}" y="${H - 6}" fill="#94a3b8" font-size="10" text-anchor="middle">${(dates[i] || '').slice(5)}</text>`;
-    });
-
-    let linesSvg = '';
-    seriesValues.forEach((sv, sIdx) => {
-        const pts = sv.vals.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
-        linesSvg += `<polyline fill="none" stroke="${colors[sIdx]}" stroke-width="${sIdx === 0 ? 2.2 : 1.7}" stroke-linejoin="round" points="${pts}"/>`;
-    });
-
-    let hitSvg = '';
-    const step = dates.length > 45 ? 2 : 1;
-    for (let i = 0; i < dates.length; i += step) {
-        const x = xAt(i).toFixed(1);
-        const tipLines = seriesValues.map(sv => `${sv.title}: ${sv.vals[i].toFixed(1)}`).join(' | ');
-        hitSvg += `<circle cx="${x}" cy="${yAt(seriesValues[0].vals[i]).toFixed(1)}" r="4" fill="transparent"><title>${dates[i]} — ${escHtml(tipLines)}</title></circle>`;
-    }
-
-    badge.className = 'badge b-green';
-    badge.textContent = `🟢 최근 ${dates.length}일 (${dates[0].slice(5)} ~ ${dates[dates.length - 1].slice(5)})`;
-
-    const s0 = seriesValues[0], s2 = seriesValues[2];
-    wrap.innerHTML = `
-        <div class="trend-svg-box">
-            <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:150px; display:block;">
-                ${gridSvg}${linesSvg}${hitSvg}${xAxisSvg}
-            </svg>
-        </div>
-        <div class="trend-summary-row">
-            <span>🔥 <b>백종원</b> 최고 피크: <b style="color:var(--cyan);">${s0.peakDate}</b> (지수 ${s0.maxV.toFixed(1)})</span>
-            ${s2 ? `<span>🚨 <b>논란·고소·벌금</b> 피크: <b style="color:var(--red);">${s2.peakDate}</b> (지수 ${s2.maxV.toFixed(1)})</span>` : ''}
-            <span>최대 검색일 = 100 기준 상대지수</span>
+    return `
+        <div class="cal-month-block">
+            ${headHtml}
+            <div class="cal-weekdays"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+            <div class="cal-days-grid">${cells.join('')}</div>
         </div>`;
 }
 
-const STATUS_DC_REGEX = /근황|속보|목격|방문|출국|입국|둘루스|애틀랜타|조지아|미국|LA|엘에이|태국|방콕|상하이|청두|중국|인스타|라방|스트림|라이브|푸드트럭|팝업|미스터\s*파이크|파이크|한신포차|공항|실물|도착|현재|예정|취소/;
+function buildBigTimelineHtml(allEvents) {
+    const todayIso = getTodayIso();
+    const cutoffMs = Date.now() - activeTimelineDays * 86400000;
+    const filtered = allEvents.filter(ev => {
+        if (ev.kind === 'PIN') return true;
+        return (ev._ts * 1000) >= cutoffMs;
+    });
 
-function renderStatusRadar() {
-    renderStatusTimeline();
-    renderNaverTrendChart();
-    const movCount = renderStatusMovements();
+    if (!filtered.length) {
+        return `<div style="padding:36px; text-align:center; color:var(--muted);">선택한 기간 내 표시할 일정·발자취가 없습니다.</div>`;
+    }
+
+    const upcoming = filtered.filter(ev => ev.isoDate >= todayIso).sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+    const past = filtered.filter(ev => ev.isoDate < todayIso).sort((a, b) => b.isoDate.localeCompare(a.isoDate));
+
+    const renderRow = (ev) => {
+        const isPin = ev.kind === 'PIN', isYt = ev.kind === 'YT';
+        let badge = '';
+        if (isPin) {
+            const d = computeDdayBadge(ev.rawDate || ev.isoDate);
+            badge = `<span class="badge ${d.pillCls}">${d.label}</span>`;
+        } else if (isYt) {
+            badge = `<span class="badge b-green">🎬 유튜브</span>`;
+        } else if (ev.count > 1) {
+            badge = `<span class="cluster-count-pill">+${ev.count - 1}건 압축</span>`;
+        } else {
+            badge = buildSourcePillHtml(ev.sources);
+        }
+
+        const actionBtn = isPin
+            ? (ev.builtIn ? '' : `<button class="btn" style="padding:2px 7px; font-size:0.74em; color:var(--red);" onclick="removeCustomStatusPin('${escJsAttr(ev.id)}')">삭제</button>`)
+            : (isYt
+                ? `<button class="btn" style="padding:2px 8px; font-size:0.74em; background:var(--green-dim); color:var(--green);" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')">▶ 바로재생</button>`
+                : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.74em;" onclick="openExternalReader('${escJsAttr(ev.read_url || ev.link)}', '${escJsAttr(ev.title)}', '${escJsAttr(ev.press)}', '${escJsAttr(ev.date_short)}')">📖 본문</button>`);
+
+        const titleEl = ev.link
+            ? `<a class="row-title" style="font-size:0.95em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>`
+            : `<div class="row-title" style="font-size:0.95em;">${escHtml(ev.title)}</div>`;
+
+        return `
+        <div class="big-tl-item ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span style="font-size:0.84em; font-weight:900; color:var(--amber);">${escHtml(ev.date_short)}</span>
+                    <span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>
+                    ${badge}
+                </div>
+                ${actionBtn}
+            </div>
+            ${titleEl}
+            ${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}
+        </div>`;
+    };
+
+    return `
+        <div class="big-timeline-list" style="max-height:680px; overflow-y:auto; padding-right:6px;">
+            ${upcoming.length ? `<div class="big-tl-divider">🔥 오늘 · 다가오는 예정 일정 (${upcoming.length}건)</div>` + upcoming.map(renderRow).join('') : ''}
+            <div class="big-tl-divider" style="color:var(--cyan); border-color:rgba(56,189,248,0.4); background:rgba(56,189,248,0.08);">📍 과거 발자취 (최근 ${activeTimelineDays}일 · 최신순 ${past.length}건)</div>
+            ${past.map(renderRow).join('')}
+        </div>`;
+}
+
+function renderCalInspector(allEvents, eventsByDate) {
+    const pane = document.getElementById('calInspectorPane');
+    if (!pane) return;
+    const todayIso = getTodayIso();
+
+    let topHtml = '';
+    if (selectedCalDate) {
+        const dayEvs = eventsByDate.get(selectedCalDate) || [];
+        const dt = new Date(selectedCalDate + 'T00:00:00');
+        const dowKor = ['일', '월', '화', '수', '목', '금', '토'][dt.getDay()] || '';
+        const [yy, mm, dd] = selectedCalDate.split('-');
+
+        const cardsHtml = dayEvs.length ? dayEvs.map(ev => {
+            const isPin = ev.kind === 'PIN', isYt = ev.kind === 'YT';
+            const btnHtml = isPin
+                ? (ev.builtIn ? '' : `<button class="btn" style="padding:1px 6px; font-size:0.72em; color:var(--red);" onclick="removeCustomStatusPin('${escJsAttr(ev.id)}')">✕ 삭제</button>`)
+                : (isYt
+                    ? `<button class="btn" style="padding:2px 8px; font-size:0.73em; background:var(--green-dim); color:var(--green);" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')">▶ 바로재생</button>`
+                    : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.73em;" onclick="openExternalReader('${escJsAttr(ev.read_url || ev.link)}', '${escJsAttr(ev.title)}', '${escJsAttr(ev.press)}', '${escJsAttr(ev.date_short)}')">📖 본문</button>`);
+            const pressInfo = isPin ? (ev.dateLabel || selectedCalDate) : (ev.press_list && ev.press_list.length > 1 ? `${ev.press_list.slice(0, 3).join(' · ')} (+${ev.count - 1}건)` : (ev.press || ''));
+            return `
+            <div class="cal-detail-card ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
+                    <span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>
+                    ${btnHtml}
+                </div>
+                ${ev.link ? `<a class="row-title" style="font-size:0.86em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>` : `<div class="row-title" style="font-size:0.86em;">${escHtml(ev.title)}</div>`}
+                ${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}
+                <div style="font-size:0.72em; color:var(--muted);">${escHtml(pressInfo)}</div>
+            </div>`;
+        }).join('') : `<div style="padding:18px 10px; text-align:center; font-size:0.8em; color:var(--muted); background:#0f1420; border-radius:9px;">이 날짜에 기록된 일정·발자취가 없습니다.</div>`;
+
+        topHtml = `
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px;">
+                    <b style="color:#fff; font-size:0.95em;">📆 ${yy}.${mm}.${dd} (${dowKor}) · ${dayEvs.length}건</b>
+                    <button class="btn" style="padding:2px 7px; font-size:0.72em;" onclick="selectCalDate('')">전체요약</button>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:8px;">${cardsHtml}</div>
+                <button class="btn btn-cyan" style="width:100%; justify-content:center; margin-top:8px; padding:6px;" onclick="openPinDrawerForDate('${selectedCalDate}')">+ 이 날짜에 직접 핀 추가</button>
+            </div>`;
+    } else {
+        const recentStops = allEvents.filter(ev => ev.kind !== 'PIN').slice(0, 6);
+        topHtml = `
+            <div>
+                <div style="font-size:0.84em; font-weight:800; color:var(--cyan); margin-bottom:8px;">👆 달력 날짜를 클릭하면 상세가 뜹니다</div>
+                <div style="font-size:0.74em; color:var(--muted); margin-bottom:8px;">최근 포착 거점 바로가기</div>
+                <div style="display:flex; flex-direction:column; gap:6px;">
+                    ${recentStops.map(ev => `
+                        <div class="upcoming-mini-item" onclick="jumpToPinDate('${ev.isoDate}')">
+                            <div style="overflow:hidden;">
+                                <div style="font-size:0.78em; font-weight:700; color:#f1f5f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${ev.kind === 'YT' ? '🎬 ' : ''}${escHtml(ev.short_loc)}</div>
+                                <div style="font-size:0.71em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(ev.title)}</div>
+                            </div>
+                            <span style="font-size:0.72em; color:var(--amber); font-weight:700; white-space:nowrap;">${escHtml(ev.isoDate.slice(5))}</span>
+                        </div>`).join('') || '<div style="font-size:0.78em; color:var(--muted);">포착 데이터 없음</div>'}
+                </div>
+            </div>`;
+    }
+
+    // 다가오는 D-Day 핀 고정 요약
+    const pins = getStatusPins().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const upcomingHtml = `
+        <div style="padding-top:10px; border-top:1px dashed var(--line);">
+            <div style="font-size:0.8em; font-weight:800; color:var(--amber); margin-bottom:8px;">🔥 주요 D-Day 일정 (클릭 시 캘린더 이동)</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+                ${pins.map(p => {
+                    const iso = String(p.date || '').slice(0, 10);
+                    const d = computeDdayBadge(p.date);
+                    return `
+                    <div class="upcoming-mini-item" style="${iso >= todayIso ? 'border-left:3px solid var(--red);' : ''}" onclick="jumpToPinDate('${iso}')">
+                        <div style="overflow:hidden;">
+                            <div style="font-size:0.78em; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.loc)}</div>
+                            <div style="font-size:0.7em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.title)}</div>
+                        </div>
+                        <span class="badge ${d.pillCls}" style="white-space:nowrap;">${d.label}</span>
+                    </div>`;
+                }).join('')}
+            </div>
+        </div>`;
+
+    pane.innerHTML = topHtml + upcomingHtml;
+}
+
+function toggleExtraPanel(panelName) {
+    activeExtraPanel = (activeExtraPanel === panelName) ? '' : panelName;
+    renderStatusExtras();
+}
+
+function renderStatusExtras() {
     const qLow = activeKeywordFilter.toLowerCase();
-
     const allDc = [...DC_POSTS, ...DC_PAGE2_POSTS];
-    const seenNo = new Set();
-    const statusDc = [];
+    const seenNo = new Set(), statusDc = [];
     allDc.forEach(p => {
         if (!p || !p.title || seenNo.has(p.no) || p.no === 'ERR') return;
         if (!STATUS_DC_REGEX.test(p.title)) return;
         if (qLow && !p.title.toLowerCase().includes(qLow)) return;
-        seenNo.add(p.no);
-        statusDc.push(p);
+        seenNo.add(p.no); statusDc.push(p);
+    });
+    const sightings = (STATUS_FEEDS.sightings || []).filter(it => !qLow || (it.title || '').toLowerCase().includes(qLow) || (it.snippet || '').toLowerCase().includes(qLow));
+
+    const dcCntEl = document.getElementById('extraDcCnt');
+    const snsCntEl = document.getElementById('extraSnsCnt');
+    if (dcCntEl) dcCntEl.textContent = statusDc.length;
+    if (snsCntEl) snsCntEl.textContent = sightings.length;
+
+    document.querySelectorAll('#statusExtraButtons .btn').forEach(b => {
+        b.classList.toggle('btn-cyan', b.getAttribute('data-extra') === activeExtraPanel);
     });
 
-    document.getElementById('statusDcBadge').textContent = `${statusDc.length}건`;
-    document.getElementById('statusDcList').innerHTML = statusDc.length
-        ? statusDc.map(p => `
-            <li class="feed-row">
-                <div class="meta-row">
-                    <span>${escHtml(p.date)} · 조회 ${escHtml(p.views)} · <b style="color:var(--red);">추천 ${escHtml(p.upvotes)}</b></span>
-                    <button class="btn" style="padding:1px 6px; font-size:0.71em;" onclick="manualArchiveDcPost('${escJsAttr(p.no)}')">+박제</button>
-                </div>
-                <a class="row-title" href="${escHtml(p.link)}" target="_blank">📍 ${escHtml(p.title)} <span style="color:var(--cyan);">${escHtml(p.comments)}</span></a>
-            </li>`).join('')
-        : "<li class='feed-row' style='color:var(--muted);'>해당 키워드의 골갤 근황·목격 글 없음</li>";
+    const body = document.getElementById('statusExtraBody');
+    if (!body) return;
+    if (!activeExtraPanel) { body.style.display = 'none'; body.innerHTML = ''; return; }
+    body.style.display = 'block';
 
-    const sightings = (STATUS_FEEDS.sightings || []).filter(it => {
-        if (it.days_ago !== null && it.days_ago !== undefined && it.days_ago > activeStatusWindow) return false;
-        if (qLow && !(it.title || '').toLowerCase().includes(qLow) && !(it.snippet || '').toLowerCase().includes(qLow)) return false;
-        return true;
-    });
-    document.getElementById('statusSnsBadge').textContent = `${sightings.length}건`;
-    document.getElementById('statusSnsList').innerHTML = sightings.length
-        ? sightings.map(it => {
+    if (activeExtraPanel === 'DC') {
+        body.innerHTML = `<ul class="feed-list" style="max-height:320px;">${statusDc.map(p => `
+            <li class="feed-row"><div class="meta-row"><span>${escHtml(p.date)} · 조회 ${escHtml(p.views)} · <b style="color:var(--red);">추천 ${escHtml(p.upvotes)}</b></span><button class="btn" style="padding:1px 6px; font-size:0.71em;" onclick="manualArchiveDcPost('${escJsAttr(p.no)}')">+박제</button></div><a class="row-title" href="${escHtml(p.link)}" target="_blank">📍 ${escHtml(p.title)} <span style="color:var(--cyan);">${escHtml(p.comments)}</span></a></li>`).join('') || "<li class='feed-row' style='color:var(--muted);'>목격 글 없음</li>"}</ul>`;
+    } else if (activeExtraPanel === 'SNS') {
+        body.innerHTML = `<ul class="feed-list" style="max-height:320px;">${sightings.map(it => {
             const bCls = it.type === '카페' ? 'b-green' : (it.type === '인스타/SNS' ? 'b-purple' : (it.type === '블로그' ? 'b-pr' : 'b-gen'));
-            return `
-            <li class="feed-row">
-                <div class="meta-row">
-                    <span class="badge ${bCls}">${escHtml(it.type)}</span>
-                    <span><b>${escHtml(it.author)}</b> · ${escHtml(it.date)}</span>
-                </div>
-                <a class="row-title" href="${escHtml(it.link)}" target="_blank">${escHtml(it.title)}</a>
-                ${it.snippet ? `<div class="news-snippet">${escHtml(it.snippet)}</div>` : ''}
-            </li>`;
-        }).join('')
-        : `<li class="feed-row" style="color:var(--muted); line-height:1.6;">
-            최근 ${activeStatusWindow}일 내 수집된 카페·블로그 목격 글이 없습니다. 상단 기간을 <b>90일</b>로 전환해 보세요.
-           </li>`;
+            return `<li class="feed-row"><div class="meta-row"><span class="badge ${bCls}">${escHtml(it.type)}</span><span><b>${escHtml(it.author)}</b> · ${escHtml(it.date)}</span></div><a class="row-title" href="${escHtml(it.link)}" target="_blank">${escHtml(it.title)}</a>${it.snippet ? `<div class="news-snippet">${escHtml(it.snippet)}</div>` : ''}</li>`;
+        }).join('') || "<li class='feed-row' style='color:var(--muted);'>카페·블로그 글 없음</li>"}</ul>`;
+    } else if (activeExtraPanel === 'TREND') {
+        body.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;"><span class="badge b-gen" id="trendStatusBadge">연동 확인 중</span><div class="trend-legend"><span><i style="background:var(--cyan);"></i>백종원</span><span><i style="background:var(--amber);"></i>더본코리아</span><span><i style="background:var(--red);"></i>논란·고소·벌금</span></div></div><div id="naverTrendChartWrap"></div>`;
+        renderNaverTrendChart();
+    } else if (activeExtraPanel === 'LAUNCHER') {
+        body.innerHTML = `<div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn" onclick="openSidePopup('https://www.instagram.com/tbk.us/', 'ig_tbkus')">📸 인스타 @tbk.us</button>
+            <button class="btn" onclick="openSidePopup('https://www.instagram.com/hanshinpocha.duluth/', 'ig_duluth')">📸 둘루스 한신포차</button>
+            <button class="btn" onclick="openSidePopup('https://www.youtube.com/@mr.paik_us_official/streams', 'yt_mrpaik')">▶️ Mr. Paik 라이브</button>
+            <button class="btn btn-cyan" onclick="openSidePopup('https://www.google.com/search?q=site:instagram.com+%22Paik+Jong+Won%22+OR+%22%EB%B0%B1%EC%A2%85%EC%9B%90%22&tbs=qdr:m', 'g_insta')">🔎 구글 인스타 1개월</button>
+            <button class="btn btn-cyan" onclick="openSidePopup('https://x.com/search?q=%EB%B0%B1%EC%A2%85%EC%9B%90%20(%EB%AF%B8%EA%B5%AD%20OR%20LA%20OR%20%EB%91%98%EB%A3%A8%EC%8A%A4%20OR%20%EB%AA%A9%EA%B2%A9)&f=live', 'x_live')">𝕏 실시간 목격</button>
+        </div>`;
+    }
+}
 
-    document.getElementById('navStatusCount').textContent = `${movCount}건`;
+function renderNaverTrendChart() {
+    const trend = STATUS_FEEDS.trend || { ok: false, series: [] };
+    const badge = document.getElementById('trendStatusBadge');
+    const wrap = document.getElementById('naverTrendChartWrap');
+    if (!badge || !wrap) return;
+
+    if (!trend.ok || !Array.isArray(trend.series) || !trend.series.length) {
+        badge.className = 'badge b-pr';
+        badge.textContent = `미연동 (${trend.reason || '권한확인'})`;
+        wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:8px;">DataLab 검색어트렌드 API 데이터를 불러오지 못했습니다.</div>`;
+        return;
+    }
+    const dates = (trend.series[0].data || []).map(d => d.period);
+    if (dates.length < 2) return;
+    const dateIdxMap = new Map(dates.map((d, i) => [d, i]));
+    const colors = ['#38bdf8', '#fbbf24', '#ff4d6d'];
+    const seriesValues = trend.series.slice(0, 3).map(s => {
+        const vals = new Array(dates.length).fill(0);
+        (s.data || []).forEach(pt => { const i = dateIdxMap.get(pt.period); if (i !== undefined) vals[i] = Number(pt.ratio) || 0; });
+        let maxV = -1, maxI = 0; vals.forEach((v, i) => { if (v > maxV) { maxV = v; maxI = i; } });
+        return { title: s.title, vals, maxV: Math.max(0, maxV), peakDate: dates[maxI] || '' };
+    });
+
+    const W = 820, H = 140, padL = 30, padR = 14, padT = 12, padB = 22, plotW = W - padL - padR, plotH = H - padT - padB;
+    const xAt = (i) => padL + (i / Math.max(1, dates.length - 1)) * plotW;
+    const yAt = (v) => padT + plotH - (Math.min(100, Math.max(0, v)) / 100) * plotH;
+    let gridSvg = '', xAxisSvg = '', linesSvg = '';
+    [0, 50, 100].forEach(val => {
+        const y = yAt(val).toFixed(1);
+        gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2738" stroke-dasharray="3,3"/><text x="${padL - 5}" y="${Number(y) + 3}" fill="#64748b" font-size="9" text-anchor="end">${val}</text>`;
+    });
+    Array.from(new Set([0, Math.floor(dates.length / 2), dates.length - 1])).forEach(i => {
+        xAxisSvg += `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[i].slice(5)}</text>`;
+    });
+    seriesValues.forEach((sv, idx) => {
+        linesSvg += `<polyline fill="none" stroke="${colors[idx]}" stroke-width="${idx === 0 ? 2.1 : 1.6}" points="${sv.vals.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ')}"/>`;
+    });
+    badge.className = 'badge b-green';
+    badge.textContent = `🟢 최근 ${dates.length}일 (${dates[0].slice(5)} ~ ${dates[dates.length - 1].slice(5)})`;
+    wrap.innerHTML = `<div class="trend-svg-box"><svg viewBox="0 0 ${W} ${H}" style="width:100%; height:140px; display:block;">${gridSvg}${linesSvg}${xAxisSvg}</svg></div><div class="trend-summary-row"><span>🔥 백종원 피크: <b style="color:var(--cyan);">${seriesValues[0].peakDate}</b></span><span>🚨 논란·고소 피크: <b style="color:var(--red);">${seriesValues[2] ? seriesValues[2].peakDate : '-'}</b></span></div>`;
+}
+
+function renderStatusRadar() {
+    ensureStatusCalendarShell();
+    const allEvents = getAllCalendarEvents();
+    const eventsByDate = new Map();
+    allEvents.forEach(ev => {
+        if (!eventsByDate.has(ev.isoDate)) eventsByDate.set(ev.isoDate, []);
+        eventsByDate.get(ev.isoDate).push(ev);
+    });
+
+    const subNav = document.getElementById('calSubNavBar');
+    const stage = document.getElementById('calMainStage');
+
+    // 최근 4개월 빠른 점프 버튼 생성
+    const quickMonths = [];
+    for (let offset = 0; offset >= -3; offset--) {
+        const d = new Date(NOW_LOCAL.getFullYear(), NOW_LOCAL.getMonth() + offset, 1);
+        quickMonths.push({ y: d.getFullYear(), m: d.getMonth() + 1 });
+    }
+
+    if (statusViewMode === 'MONTH') {
+        subNav.innerHTML = `
+            <div class="cal-month-nav">
+                <button class="btn" onclick="shiftCalMonth(-1)">◀ 이전달</button>
+                <span class="cal-month-title">${calYear}년 ${calMonth}월</span>
+                <button class="btn" onclick="shiftCalMonth(1)">다음달 ▶</button>
+                <button class="btn btn-gold" style="padding:3px 9px; font-size:0.75em;" onclick="jumpCalMonth(${NOW_LOCAL.getFullYear()}, ${NOW_LOCAL.getMonth() + 1})">오늘</button>
+            </div>
+            <div class="tab-pills">
+                ${quickMonths.map(qm => `<button class="tab-pill ${qm.y === calYear && qm.m === calMonth ? 'active' : ''}" onclick="jumpCalMonth(${qm.y}, ${qm.m})">${qm.m}월</button>`).join('')}
+            </div>`;
+        stage.innerHTML = buildSingleMonthHtml(calYear, calMonth, eventsByDate, false);
+    } else if (statusViewMode === 'QUARTER') {
+        subNav.innerHTML = `
+            <span style="font-size:0.82em; color:var(--sub); font-weight:700;">🗓️ 최근 4개월 캘린더 연속 보기 (날짜 클릭 시 우측에 상세 표시)</span>
+            <span class="badge b-green">총 ${allEvents.length}건 배치됨</span>`;
+        stage.innerHTML = quickMonths.map(qm => buildSingleMonthHtml(qm.y, qm.m, eventsByDate, true)).join('');
+    } else {
+        subNav.innerHTML = `
+            <div class="tab-pills">
+                <button class="tab-pill ${activeTimelineDays === 30 ? 'active' : ''}" onclick="setTimelineDays(30)">📅 최근 1개월 (30일)</button>
+                <button class="tab-pill ${activeTimelineDays === 90 ? 'active' : ''}" onclick="setTimelineDays(90)">🗓️ 최근 3개월 (90일)</button>
+            </div>
+            <span style="font-size:0.78em; color:var(--muted);">예정 일정 + 과거 발자취 수직 연표</span>`;
+        stage.innerHTML = buildBigTimelineHtml(allEvents);
+    }
+
+    renderCalInspector(allEvents, eventsByDate);
+    renderStatusExtras();
+
+    const navCnt = document.getElementById('navStatusCount');
+    if (navCnt) navCnt.textContent = `${allEvents.length}건`;
 }
 
 // =============================================================================
 // 🥊 12-ROUND FIGHT NIGHT: RYD 민심 & 화력 배틀 엔진
 // =============================================================================
-function isOznBaekVideo(v) {
-    return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점|예산|흑백|국감|점주|가맹|프랜차이즈|골목|빽햄|원산지|위생|농지|신공|종토방|펨코/.test(v.title || '');
-}
-
-function getVideoViewsNum(v) {
-    const r = RYD_DATA[v.vid];
-    return Math.max(Number(v.views_num) || 0, (r && r.ok) ? (Number(r.viewCount) || 0) : 0);
-}
-
+function isOznBaekVideo(v) { return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점|예산|흑백|국감|점주|가맹|프랜차이즈|골목|빽햄|원산지|위생|농지|신공|종토방|펨코/.test(v.title || ''); }
+function getVideoViewsNum(v) { const r = RYD_DATA[v.vid]; return Math.max(Number(v.views_num) || 0, (r && r.ok) ? (Number(r.viewCount) || 0) : 0); }
 function calcVideoRydSummary(vid) {
-    const r = RYD_DATA[vid];
-    if (!r || !r.ok) return null;
-    const rawL = Number(r.rawLikes) || 0, rawD = Number(r.rawDislikes) || 0;
-    const estL = Number(r.likes) || 0, estD = Number(r.dislikes) || 0;
+    const r = RYD_DATA[vid]; if (!r || !r.ok) return null;
+    const rawL = Number(r.rawLikes) || 0, rawD = Number(r.rawDislikes) || 0, estL = Number(r.likes) || 0, estD = Number(r.dislikes) || 0;
     const rawTot = rawL + rawD, estTot = estL + estD;
-    let pct = null;
-    if (rawTot > 0) pct = (rawL / rawTot) * 100;
-    else if (estTot > 0) pct = (estL / estTot) * 100;
+    let pct = rawTot > 0 ? (rawL / rawTot) * 100 : (estTot > 0 ? (estL / estTot) * 100 : null);
     return { rawL, rawD, rawTot, estL, estD, estTot, pct, likesHidden: (estL === 0 && rawTot > 0) };
 }
-
 function getBattleVideoSlices() {
-    const oznCh = YT_CHANNELS.find(c => c.key === 'OZN');
-    const paikCh = YT_CHANNELS.find(c => c.key === 'PAIK');
-    let oznVids = (oznCh && oznCh.videos) ? [...oznCh.videos] : [];
-    let paikVids = (paikCh && paikCh.videos) ? [...paikCh.videos] : [];
-    if (battleScope === 'BAEK_ONLY') {
-        const onlyBaek = oznVids.filter(isOznBaekVideo);
-        if (onlyBaek.length > 0) oznVids = onlyBaek;
-    } else if (battleScope === 'SHORT4') {
-        oznVids = oznVids.slice(0, 4);
-        paikVids = paikVids.slice(0, 4);
-    }
+    const oznCh = YT_CHANNELS.find(c => c.key === 'OZN'), paikCh = YT_CHANNELS.find(c => c.key === 'PAIK');
+    let oznVids = (oznCh && oznCh.videos) ? [...oznCh.videos] : [], paikVids = (paikCh && paikCh.videos) ? [...paikCh.videos] : [];
+    if (battleScope === 'BAEK_ONLY') { const onlyBaek = oznVids.filter(isOznBaekVideo); if (onlyBaek.length > 0) oznVids = onlyBaek; }
+    else if (battleScope === 'SHORT4') { oznVids = oznVids.slice(0, 4); paikVids = paikVids.slice(0, 4); }
     return { oznVids, paikVids };
 }
-
 function renderBattleScoreboard() {
     const { oznVids, paikVids } = getBattleVideoSlices();
     const agg = (vids) => {
         let totalViews = 0, rawL = 0, rawD = 0, rydOkCnt = 0, aceVid = null, aceViews = -1;
         vids.forEach(v => {
-            const vw = getVideoViewsNum(v);
-            totalViews += vw;
+            const vw = getVideoViewsNum(v); totalViews += vw;
             if (vw > aceViews) { aceViews = vw; aceVid = v; }
-            const s = calcVideoRydSummary(v.vid);
-            if (s) { rydOkCnt++; rawL += s.rawL; rawD += s.rawD; }
+            const s = calcVideoRydSummary(v.vid); if (s) { rydOkCnt++; rawL += s.rawL; rawD += s.rawD; }
         });
-        const avgViews = vids.length ? Math.round(totalViews / vids.length) : 0;
-        const rawTot = rawL + rawD;
-        return {
-            count: vids.length, totalViews, avgViews, rawL, rawD, rawTot,
-            approvalPct: rawTot > 0 ? (rawL / rawTot) * 100 : null,
-            likesPer10k: totalViews > 0 ? (rawL / (totalViews / 10000)) : 0,
-            rydOkCnt, aceVid, aceViews: Math.max(0, aceViews)
-        };
+        const avgViews = vids.length ? Math.round(totalViews / vids.length) : 0, rawTot = rawL + rawD;
+        return { count: vids.length, totalViews, avgViews, rawL, rawD, rawTot, approvalPct: rawTot > 0 ? (rawL / rawTot) * 100 : null, likesPer10k: totalViews > 0 ? (rawL / (totalViews / 10000)) : 0, rydOkCnt, aceVid, aceViews: Math.max(0, aceViews) };
     };
-
     const O = agg(oznVids), P = agg(paikVids);
     const totalOk = O.rydOkCnt + P.rydOkCnt, totalExpected = O.count + P.count;
     const statusBadge = document.getElementById('rydStatusBadge');
-    if (totalOk === totalExpected && totalExpected > 0) {
-        statusBadge.className = 'badge b-green';
-        statusBadge.textContent = `🟢 RYD 표본 ${(O.rawTot + P.rawTot).toLocaleString()}명 완료`;
-    } else {
-        statusBadge.className = 'badge b-pr';
-        statusBadge.textContent = `⏳ RYD 보충 중 (${totalOk}/${totalExpected})`;
-    }
+    if (totalOk === totalExpected && totalExpected > 0) { statusBadge.className = 'badge b-green'; statusBadge.textContent = `🟢 RYD 표본 ${(O.rawTot + P.rawTot).toLocaleString()}명 완료`; }
+    else { statusBadge.className = 'badge b-pr'; statusBadge.textContent = `⏳ RYD 보충 중 (${totalOk}/${totalExpected})`; }
 
-    const oAppNum = O.approvalPct !== null ? O.approvalPct : 0;
-    const pAppNum = P.approvalPct !== null ? P.approvalPct : 0;
-    const oAppStr = O.approvalPct !== null ? oAppNum.toFixed(1) + '%' : '-';
-    const pAppStr = P.approvalPct !== null ? pAppNum.toFixed(1) + '%' : '-';
-
-    document.getElementById('oznHudPct').textContent = oAppStr;
-    document.getElementById('paikHudPct').textContent = pAppStr;
-    document.getElementById('oznHpBar').style.width = Math.max(4, oAppNum) + '%';
-    document.getElementById('paikHpBar').style.width = Math.max(4, pAppNum) + '%';
+    const oAppNum = O.approvalPct !== null ? O.approvalPct : 0, pAppNum = P.approvalPct !== null ? P.approvalPct : 0;
+    const oAppStr = O.approvalPct !== null ? oAppNum.toFixed(1) + '%' : '-', pAppStr = P.approvalPct !== null ? pAppNum.toFixed(1) + '%' : '-';
+    document.getElementById('oznHudPct').textContent = oAppStr; document.getElementById('paikHudPct').textContent = pAppStr;
+    document.getElementById('oznHpBar').style.width = Math.max(4, oAppNum) + '%'; document.getElementById('paikHpBar').style.width = Math.max(4, pAppNum) + '%';
     document.getElementById('oznHudStats').innerHTML = `<span>비교 <b>${O.count}편</b> · 평균 <b>${fmtNumKo(O.avgViews)}</b></span><span>표본 👍<b>${O.rawL.toLocaleString()}</b> / 👎<b>${O.rawD.toLocaleString()}</b></span>`;
     document.getElementById('paikHudStats').innerHTML = `<span>비교 <b>${P.count}편</b> · 평균 <b>${fmtNumKo(P.avgViews)}</b></span><span>표본 👍<b>${P.rawL.toLocaleString()}</b> / 👎<b>${P.rawD.toLocaleString()}</b></span>`;
 
     let oScore = 0, pScore = 0;
-    const judge = (oWin, pWin) => {
-        if (oWin) { oScore++; return ['🟢 오재나 WIN', 'rw-ozn']; }
-        if (pWin) { pScore++; return ['🔴 백종원 WIN', 'rw-paik']; }
-        return ['🟡 무승부', 'rw-draw'];
-    };
-
-    const [r1Lbl, r1Cls] = judge(O.avgViews > P.avgViews, P.avgViews > O.avgViews);
-    const r1Share = Math.round((O.avgViews / ((O.avgViews + P.avgViews) || 1)) * 100);
-    const r1Gap = (O.avgViews && P.avgViews) ? (O.avgViews >= P.avgViews ? `오재나 ${(O.avgViews / P.avgViews).toFixed(1)}배 우세` : `백종원 ${(P.avgViews / O.avgViews).toFixed(1)}배 (스폰서)`) : '-';
-
-    const [r2Lbl, r2Cls] = judge(oAppNum > pAppNum, pAppNum > oAppNum);
-    const r2Share = Math.round((oAppNum / ((oAppNum + pAppNum) || 1)) * 100);
-    const r2Gap = (oAppNum && pAppNum) ? `${Math.abs(oAppNum - pAppNum).toFixed(1)}%p 격차` : '-';
-
-    const [r3Lbl, r3Cls] = judge(O.likesPer10k > P.likesPer10k, P.likesPer10k > O.likesPer10k);
-    const r3Share = Math.round((O.likesPer10k / ((O.likesPer10k + P.likesPer10k) || 1)) * 100);
-    const r3Ratio = (P.likesPer10k > 0 && O.likesPer10k > 0) ? `오재나 순도 ${(O.likesPer10k / P.likesPer10k).toFixed(1)}배` : '광고 뻥튀기 판독';
-
-    const [r4Lbl, r4Cls] = judge(O.rawD < P.rawD, P.rawD < O.rawD);
-    const r4Share = Math.round((O.rawD / ((O.rawD + P.rawD) || 1)) * 100);
-    const r4Ratio = (O.rawD > 0 && P.rawD > 0) ? `백종원 피격 ${(P.rawD / O.rawD).toFixed(1)}배` : '피격 집계';
-
-    const [r5Lbl, r5Cls] = judge(O.aceViews > P.aceViews, P.aceViews > O.aceViews);
-    const r5Share = Math.round((O.aceViews / ((O.aceViews + P.aceViews) || 1)) * 100);
-    const oAceTitle = O.aceVid ? O.aceVid.title.slice(0, 14) + '..' : '-';
-    const pAceTitle = P.aceVid ? P.aceVid.title.slice(0, 14) + '..' : '-';
+    const judge = (oW, pW) => oW ? (oScore++, ['🟢 오재나 WIN', 'rw-ozn']) : (pW ? (pScore++, ['🔴 백종원 WIN', 'rw-paik']) : ['🟡 무승부', 'rw-draw']);
+    const [r1L, r1C] = judge(O.avgViews > P.avgViews, P.avgViews > O.avgViews), r1S = Math.round((O.avgViews / ((O.avgViews + P.avgViews) || 1)) * 100);
+    const [r2L, r2C] = judge(oAppNum > pAppNum, pAppNum > oAppNum), r2S = Math.round((oAppNum / ((oAppNum + pAppNum) || 1)) * 100);
+    const [r3L, r3C] = judge(O.likesPer10k > P.likesPer10k, P.likesPer10k > O.likesPer10k), r3S = Math.round((O.likesPer10k / ((O.likesPer10k + P.likesPer10k) || 1)) * 100);
+    const [r4L, r4C] = judge(O.rawD < P.rawD, P.rawD < O.rawD), r4S = Math.round((O.rawD / ((O.rawD + P.rawD) || 1)) * 100);
+    const [r5L, r5C] = judge(O.aceViews > P.aceViews, P.aceViews > O.aceViews), r5S = Math.round((O.aceViews / ((O.aceViews + P.aceViews) || 1)) * 100);
 
     document.getElementById('roundScorePill').innerHTML = `<span style="color:var(--green);">${oScore}</span> : <span style="color:var(--red);">${pScore}</span>`;
     document.getElementById('navBattleScore').textContent = `${oScore}:${pScore}`;
     document.getElementById('kpiBattleScoreTag').textContent = `스코어 ${oScore}:${pScore} ↗`;
-
-    const verdictEl = document.getElementById('battleVerdictChip');
-    if (oScore >= 4) { verdictEl.className = 'verdict-chip b-green'; verdictEl.textContent = '🏆 오재나 압도적 KO'; }
-    else if (oScore > pScore) { verdictEl.className = 'verdict-chip b-green'; verdictEl.textContent = '🥊 오재나 판정 우세'; }
-    else if (pScore > oScore) { verdictEl.className = 'verdict-chip b-risk'; verdictEl.textContent = '💸 백종원 스폰서 우세'; }
-    else { verdictEl.className = 'verdict-chip b-pr'; verdictEl.textContent = '🔥 팽팽한 접전'; }
+    const vEl = document.getElementById('battleVerdictChip');
+    if (oScore >= 4) { vEl.className = 'verdict-chip b-green'; vEl.textContent = '🏆 오재나 압도적 KO'; }
+    else if (oScore > pScore) { vEl.className = 'verdict-chip b-green'; vEl.textContent = '🥊 오재나 판정 우세'; }
+    else if (pScore > oScore) { vEl.className = 'verdict-chip b-risk'; vEl.textContent = '💸 백종원 스폰서 우세'; }
+    else { vEl.className = 'verdict-chip b-pr'; vEl.textContent = '🔥 팽팽한 접전'; }
 
     document.getElementById('roundsGrid').innerHTML = `
-        <div class="round-card"><div class="round-head"><span>R1. 편당 평균 화력</span><span class="round-win-pill ${r1Cls}">${r1Lbl}</span></div><div class="round-vals"><span style="color:var(--green);">${fmtNumKo(O.avgViews)}</span><span style="color:var(--red);">${fmtNumKo(P.avgViews)}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r1Share}%; background:var(--green);"></div><div style="width:${100 - r1Share}%; background:var(--red);"></div></div><div class="round-foot"><span>총 ${fmtNumKo(O.totalViews)}</span><span>${r1Gap}</span></div></div>
-        <div class="round-card"><div class="round-head"><span>R2. RYD 민심 긍정률</span><span class="round-win-pill ${r2Cls}">${r2Lbl}</span></div><div class="round-vals"><span style="color:var(--green);">${oAppStr}</span><span style="color:var(--red);">${pAppStr}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r2Share}%; background:var(--green);"></div><div style="width:${100 - r2Share}%; background:var(--red);"></div></div><div class="round-foot"><span>${r2Gap}</span><span>표본 ${(O.rawTot + P.rawTot).toLocaleString()}명</span></div></div>
-        <div class="round-card"><div class="round-head"><span>R3. 화력 순도 (1만뷰당 👍)</span><span class="round-win-pill ${r3Cls}">${r3Lbl}</span></div><div class="round-vals"><span style="color:var(--green);">${O.likesPer10k.toFixed(1)}표</span><span style="color:var(--red);">${P.likesPer10k.toFixed(1)}표</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r3Share}%; background:var(--green);"></div><div style="width:${100 - r3Share}%; background:var(--red);"></div></div><div class="round-foot"><span>${r3Ratio}</span><span>광고 뻥튀기 판독</span></div></div>
-        <div class="round-card"><div class="round-head"><span>R4. 👎 싫어요 피격전</span><span class="round-win-pill ${r4Cls}">${r4Lbl}</span></div><div class="round-vals"><span style="color:var(--green);">👎 ${O.rawD.toLocaleString()}</span><span style="color:var(--red);">👎 ${P.rawD.toLocaleString()}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r4Share}%; background:var(--green);"></div><div style="width:${100 - r4Share}%; background:var(--red);"></div></div><div class="round-foot"><span>적을수록 승리</span><span>${r4Ratio}</span></div></div>
-        <div class="round-card"><div class="round-head"><span>R5. 에이스 1:1 매치</span><span class="round-win-pill ${r5Cls}">${r5Lbl}</span></div><div class="round-vals"><span style="color:var(--green);">${fmtNumKo(O.aceViews)}</span><span style="color:var(--red);">${fmtNumKo(P.aceViews)}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r5Share}%; background:var(--green);"></div><div style="width:${100 - r5Share}%; background:var(--red);"></div></div><div class="round-foot" title="오재나: ${escHtml(O.aceVid ? O.aceVid.title : '')} vs 백종원: ${escHtml(P.aceVid ? P.aceVid.title : '')}"><span>${escHtml(oAceTitle)}</span><span>${escHtml(pAceTitle)}</span></div></div>`;
+        <div class="round-card"><div class="round-head"><span>R1. 편당 평균 화력</span><span class="round-win-pill ${r1C}">${r1L}</span></div><div class="round-vals"><span style="color:var(--green);">${fmtNumKo(O.avgViews)}</span><span style="color:var(--red);">${fmtNumKo(P.avgViews)}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r1S}%; background:var(--green);"></div><div style="width:${100 - r1S}%; background:var(--red);"></div></div><div class="round-foot"><span>총 ${fmtNumKo(O.totalViews)}</span><span>${(O.avgViews && P.avgViews) ? (O.avgViews >= P.avgViews ? `오재나 ${(O.avgViews / P.avgViews).toFixed(1)}배` : `백종원 ${(P.avgViews / O.avgViews).toFixed(1)}배`) : '-'}</span></div></div>
+        <div class="round-card"><div class="round-head"><span>R2. RYD 민심 긍정률</span><span class="round-win-pill ${r2C}">${r2L}</span></div><div class="round-vals"><span style="color:var(--green);">${oAppStr}</span><span style="color:var(--red);">${pAppStr}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r2S}%; background:var(--green);"></div><div style="width:${100 - r2S}%; background:var(--red);"></div></div><div class="round-foot"><span>${(oAppNum && pAppNum) ? `${Math.abs(oAppNum - pAppNum).toFixed(1)}%p 격차` : '-'}</span><span>표본 ${(O.rawTot + P.rawTot).toLocaleString()}명</span></div></div>
+        <div class="round-card"><div class="round-head"><span>R3. 화력 순도 (1만뷰당 👍)</span><span class="round-win-pill ${r3C}">${r3L}</span></div><div class="round-vals"><span style="color:var(--green);">${O.likesPer10k.toFixed(1)}표</span><span style="color:var(--red);">${P.likesPer10k.toFixed(1)}표</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r3S}%; background:var(--green);"></div><div style="width:${100 - r3S}%; background:var(--red);"></div></div><div class="round-foot"><span>${(P.likesPer10k > 0 && O.likesPer10k > 0) ? `오재나 순도 ${(O.likesPer10k / P.likesPer10k).toFixed(1)}배` : '순도 비교'}</span><span>광고 뻥튀기 판독</span></div></div>
+        <div class="round-card"><div class="round-head"><span>R4. 👎 싫어요 피격전</span><span class="round-win-pill ${r4C}">${r4L}</span></div><div class="round-vals"><span style="color:var(--green);">👎 ${O.rawD.toLocaleString()}</span><span style="color:var(--red);">👎 ${P.rawD.toLocaleString()}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r4S}%; background:var(--green);"></div><div style="width:${100 - r4S}%; background:var(--red);"></div></div><div class="round-foot"><span>적을수록 승리</span><span>${(O.rawD > 0 && P.rawD > 0) ? `백종원 피격 ${(P.rawD / O.rawD).toFixed(1)}배` : '집계'}</span></div></div>
+        <div class="round-card"><div class="round-head"><span>R5. 에이스 1:1 매치</span><span class="round-win-pill ${r5C}">${r5L}</span></div><div class="round-vals"><span style="color:var(--green);">${fmtNumKo(O.aceViews)}</span><span style="color:var(--red);">${fmtNumKo(P.aceViews)}</span></div><div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r5S}%; background:var(--green);"></div><div style="width:${100 - r5S}%; background:var(--red);"></div></div><div class="round-foot"><span>${escHtml(O.aceVid ? O.aceVid.title.slice(0, 14) + '..' : '-')}</span><span>${escHtml(P.aceVid ? P.aceVid.title.slice(0, 14) + '..' : '-')}</span></div></div>`;
 
     renderMomentumChart(oznVids, paikVids);
     document.getElementById('kpiRydMain').innerHTML = `<span style="color:var(--green)">${oAppStr}</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--red)">${pAppStr}</span>`;
     document.getElementById('kpiRydSub').textContent = `👎${O.rawD.toLocaleString()} vs 👎${P.rawD.toLocaleString()} (${O.count} vs ${P.count}편)`;
     document.getElementById('kpiRydViewsSub').textContent = `평균 ${fmtNumKo(O.avgViews)} vs ${fmtNumKo(P.avgViews)}`;
 }
-
 function renderMomentumChart(oznVids, paikVids) {
     const maxViews = Math.max(1, ...oznVids.map(v => getVideoViewsNum(v)), ...paikVids.map(v => getVideoViewsNum(v)));
     const buildSide = (vids, label, colorVar, isGreen) => {
         const barsHtml = vids.map((v, idx) => {
-            const vw = getVideoViewsNum(v);
-            const s = calcVideoRydSummary(v.vid);
-            const rydPct = (s && s.pct !== null) ? s.pct : null;
+            const vw = getVideoViewsNum(v), s = calcVideoRydSummary(v.vid), rydPct = (s && s.pct !== null) ? s.pct : null;
             let hPct = 10, topVal = '-', barColor = isGreen ? 'linear-gradient(180deg, #34d399, #059669)' : 'linear-gradient(180deg, #ff6b81, #be123c)';
             if (chartMetric === 'VIEWS') { hPct = Math.max(6, Math.round((vw / maxViews) * 100)); topVal = fmtNumKo(vw); }
-            else if (rydPct !== null) {
-                hPct = Math.max(6, Math.round(rydPct)); topVal = Math.round(rydPct) + '%';
-                barColor = rydPct >= 70 ? 'linear-gradient(180deg, #34d399, #059669)' : (rydPct >= 40 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)');
-            } else { hPct = 8; topVal = '…'; barColor = '#334155'; }
-            const tip = `#${idx + 1}: ${v.title} | ${v.date} | 조회 ${v.views}` + (s ? ` | 긍정 ${rydPct !== null ? rydPct.toFixed(1) + '%' : '-'} (👍${s.rawL}/👎${s.rawD})` : '');
-            return `<div class="m-bar-col" title="${escHtml(tip)}" onclick="playInlineVideo('${v.vid}', '${escJsAttr(v.title)}')"><span class="m-bar-val">${topVal}</span><div class="m-bar-fill" style="height:${hPct}%; background:${barColor};"></div><span class="m-bar-idx">#${idx + 1}</span></div>`;
+            else if (rydPct !== null) { hPct = Math.max(6, Math.round(rydPct)); topVal = Math.round(rydPct) + '%'; barColor = rydPct >= 70 ? 'linear-gradient(180deg, #34d399, #059669)' : (rydPct >= 40 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)'); }
+            else { hPct = 8; topVal = '…'; barColor = '#334155'; }
+            return `<div class="m-bar-col" title="${escHtml(`#${idx + 1}: ${v.title} | ${v.date} | 조회 ${v.views}`)}" onclick="playInlineVideo('${v.vid}', '${escJsAttr(v.title)}')"><span class="m-bar-val">${topVal}</span><div class="m-bar-fill" style="height:${hPct}%; background:${barColor};"></div><span class="m-bar-idx">#${idx + 1}</span></div>`;
         }).join('');
-        return `<div class="bar-chart-side"><div style="display:flex; justify-content:space-between; font-size:0.74em; font-weight:700;"><span style="color:${colorVar};">${label} (${vids.length}편)</span><span style="color:var(--muted);">${chartMetric === 'VIEWS' ? '최대치 기준 상대높이' : '0~100% 긍정률'}</span></div><div class="bar-chart-bars">${barsHtml || "<span style='color:var(--muted); font-size:0.8em;'>영상 없음</span>"}</div></div>`;
+        return `<div class="bar-chart-side"><div style="display:flex; justify-content:space-between; font-size:0.74em; font-weight:700;"><span style="color:${colorVar};">${label} (${vids.length}편)</span><span style="color:var(--muted);">${chartMetric === 'VIEWS' ? '최대치 기준' : '0~100% 긍정률'}</span></div><div class="bar-chart-bars">${barsHtml || "<span style='color:var(--muted); font-size:0.8em;'>영상 없음</span>"}</div></div>`;
     };
     document.getElementById('momentumDualChart').innerHTML = buildSide(oznVids, '🎬 김재환 PD (오재나)', 'var(--green)', true) + buildSide(paikVids, '💸 백종원 본채널', 'var(--red)', false);
 }
-
-function setBattleScope(scope) {
-    battleScope = scope;
-    document.getElementById('btnBattleBaekOnly').classList.toggle('active', scope === 'BAEK_ONLY');
-    document.getElementById('btnBattleAll12').classList.toggle('active', scope === 'ALL12');
-    document.getElementById('btnBattleShort4').classList.toggle('active', scope === 'SHORT4');
-    renderBattleScoreboard();
-}
-
-function setChartMetric(metric) {
-    chartMetric = metric;
-    document.getElementById('btnChartViews').classList.toggle('active', metric === 'VIEWS');
-    document.getElementById('btnChartRyd').classList.toggle('active', metric === 'RYD');
-    renderBattleScoreboard();
-}
-
+function setBattleScope(scope) { battleScope = scope; ['btnBattleBaekOnly', 'btnBattleAll12', 'btnBattleShort4'].forEach((id, i) => document.getElementById(id).classList.toggle('active', ['BAEK_ONLY', 'ALL12', 'SHORT4'][i] === scope)); renderBattleScoreboard(); }
+function setChartMetric(metric) { chartMetric = metric; document.getElementById('btnChartViews').classList.toggle('active', metric === 'VIEWS'); document.getElementById('btnChartRyd').classList.toggle('active', metric === 'RYD'); renderBattleScoreboard(); }
 function buildRydMicroBarHtml(vid, showPlaceholder) {
     const s = calcVideoRydSummary(vid);
     if (!s) return showPlaceholder ? `<div class="ryd-box" style="color:var(--muted);">⏳ RYD 표본 수집 대기 중...</div>` : '';
     if (s.pct === null) return `<div class="ryd-box" style="color:var(--muted);">⚪ RYD 표본 없음</div>`;
-    const pctStr = s.pct.toFixed(1), disPct = (100 - s.pct).toFixed(1);
-    const pctColor = s.pct >= 75 ? 'var(--green)' : (s.pct >= 45 ? 'var(--amber)' : 'var(--red)');
+    const pctStr = s.pct.toFixed(1), disPct = (100 - s.pct).toFixed(1), pctColor = s.pct >= 75 ? 'var(--green)' : (s.pct >= 45 ? 'var(--amber)' : 'var(--red)');
     const estText = s.likesHidden ? `<span style="color:var(--amber);">🔒좋아요비공개</span>` : (s.estTot > 0 ? `<span style="color:var(--muted);">추정 👍${fmtNumKo(s.estL)} / 👎${fmtNumKo(s.estD)}</span>` : '');
     return `<div class="ryd-box"><div class="ryd-top"><span><b style="color:${pctColor};">긍정 ${pctStr}%</b> · 표본 <b style="color:var(--green);">👍${s.rawL.toLocaleString()}</b> / <b style="color:var(--red);">👎${s.rawD.toLocaleString()}</b></span>${estText}</div><div class="ryd-bar"><div class="ryd-like-fill" style="width:${pctStr}%;"></div><div class="ryd-dislike-fill" style="width:${disPct}%;"></div></div></div>`;
 }
-
 function buildCompactYtRowHtml(v, channelLabel, showRydPlaceholder, rankIdx) {
-    const isShort = (v.title || '').includes('[Shorts]');
-    const displayT = (v.title || '').replace('[Shorts]', '').trim();
+    const isShort = (v.title || '').includes('[Shorts]'), displayT = (v.title || '').replace('[Shorts]', '').trim();
     const sBadge = isShort ? `<span class="badge b-risk" style="padding:1px 5px; font-size:0.7em; margin-right:4px;">SHORTS</span>` : '';
     const chPrefix = channelLabel ? `<span style="color:var(--amber); font-weight:700;">[${escHtml(channelLabel)}]</span> ` : '';
     const rankTag = (rankIdx !== undefined && rankIdx !== null) ? `<span class="yt-rank-num">#${rankIdx + 1}</span>` : '';
     return `<div class="yt-compact-row"><div class="yt-thumb-sm" onclick="playInlineVideo('${v.vid}', '${escJsAttr(v.title)}')"><img src="${v.thumb}" alt="thumb" loading="lazy"><div class="yt-thumb-play">▶</div></div><div class="yt-row-body"><a class="yt-row-title" href="${v.link}" target="_blank">${rankTag}${sBadge}${chPrefix}${escHtml(displayT)}</a><div class="yt-row-meta"><span>${escHtml(v.date)}</span><span>·</span><span>조회수 <b style="color:var(--sub);">${escHtml(v.views)}</b></span></div>${buildRydMicroBarHtml(v.vid, showRydPlaceholder)}</div></div>`;
 }
-
-function toggleExpandChannel(chKey) {
-    expandedChannels[chKey] = !expandedChannels[chKey];
-    renderYtArena();
-}
-
+function toggleExpandChannel(chKey) { expandedChannels[chKey] = !expandedChannels[chKey]; renderYtArena(); }
 function renderYtArena() {
     const buildGroup = (grp) => YT_CHANNELS.filter(c => c.group === grp).map(ch => {
-        const isMain = (ch.key === 'OZN' || ch.key === 'PAIK');
-        const isExp = !!expandedChannels[ch.key];
+        const isMain = (ch.key === 'OZN' || ch.key === 'PAIK'), isExp = !!expandedChannels[ch.key];
         const status = ch.is_live ? `<span style="color:var(--green); font-size:0.74em; font-weight:700;">● LIVE (${ch.videos.length}편)</span>` : `<span style="color:var(--muted); font-size:0.74em;">○ 스냅샷 (${ch.videos.length}편)</span>`;
         const badge = ch.key === 'PAIK' ? `<span class="badge b-risk" style="font-size:0.7em;">스폰서 추정 · 12R</span>` : (ch.key === 'OZN' ? `<span class="badge b-green" style="font-size:0.7em;">오가닉 · 12R</span>` : '');
         const expBtn = isMain ? `<button class="btn" style="padding:2px 7px; font-size:0.72em;" onclick="toggleExpandChannel('${ch.key}')">${isExp ? '▲ 접기' : `▼ ${ch.videos.length}편 모두 펼치기`}</button>` : '';
@@ -1460,50 +1289,27 @@ function renderYtArena() {
     document.getElementById('ytOfficialArena').innerHTML = buildGroup('OFFICIAL');
     document.getElementById('ytSearchArena').innerHTML = YT_SEARCH.map(v => buildCompactYtRowHtml(v, v.channel, false, null)).join('') || "<div style='color:var(--muted); padding:12px;'>검색 결과 없음</div>";
 }
-
 function renderOverviewYt(group, btn) {
     currentOverviewYtGroup = group;
     if (btn) { btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
     let list = [];
     if (group === 'SEARCH') list = YT_SEARCH.map(v => ({ ...v, _ch: v.channel }));
-    else {
-        YT_CHANNELS.filter(c => c.group === group).forEach(ch => ch.videos.slice(0, 4).forEach(v => list.push({ ...v, _ch: ch.name })));
-        list.sort((a, b) => (a._age_min || 999999) - (b._age_min || 999999));
-    }
+    else { YT_CHANNELS.filter(c => c.group === group).forEach(ch => ch.videos.slice(0, 4).forEach(v => list.push({ ...v, _ch: ch.name }))); list.sort((a, b) => (a._age_min || 999999) - (b._age_min || 999999)); }
     document.getElementById('overviewYtList').innerHTML = list.slice(0, 10).map(v => buildCompactYtRowHtml(v, v._ch, false, null)).join('');
 }
-
-function switchYtArenaMode(mode, btn) {
-    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById('ytVersusContainer').style.display = (mode === 'VERSUS') ? 'grid' : 'none';
-    document.getElementById('ytSearchContainer').style.display = (mode === 'SEARCH') ? 'block' : 'none';
-}
-
+function switchYtArenaMode(mode, btn) { btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); document.getElementById('ytVersusContainer').style.display = (mode === 'VERSUS') ? 'grid' : 'none'; document.getElementById('ytSearchContainer').style.display = (mode === 'SEARCH') ? 'block' : 'none'; }
 async function refreshRydFromBrowser(forceAll = false) {
     const targetVids = [], seen = new Set();
-    YT_CHANNELS.forEach(ch => {
-        if (['OZN', 'PAIK', 'TAMKO', 'SILLOK'].includes(ch.key)) {
-            ch.videos.forEach(v => {
-                if (v.vid && !seen.has(v.vid) && (forceAll || !RYD_DATA[v.vid] || !RYD_DATA[v.vid].ok)) {
-                    seen.add(v.vid); targetVids.push(v.vid);
-                }
-            });
-        }
-    });
+    YT_CHANNELS.forEach(ch => { if (['OZN', 'PAIK', 'TAMKO', 'SILLOK'].includes(ch.key)) ch.videos.forEach(v => { if (v.vid && !seen.has(v.vid) && (forceAll || !RYD_DATA[v.vid] || !RYD_DATA[v.vid].ok)) { seen.add(v.vid); targetVids.push(v.vid); } }); });
     if (!targetVids.length) return;
     const badge = document.getElementById('rydStatusBadge');
     for (let i = 0; i < targetVids.length; i += 4) {
         const chunk = targetVids.slice(i, i + 4);
-        badge.className = 'badge b-pr';
-        badge.textContent = `⏳ RYD 실시간 조회중 (${Math.min(i + chunk.length, targetVids.length)}/${targetVids.length})...`;
+        badge.className = 'badge b-pr'; badge.textContent = `⏳ RYD 실시간 조회중 (${Math.min(i + chunk.length, targetVids.length)}/${targetVids.length})...`;
         await Promise.all(chunk.map(async (vid) => {
             try {
                 const res = await fetch(`https://returnyoutubedislikeapi.com/votes?videoId=${vid}`);
-                if (res.ok) {
-                    const d = await res.json();
-                    RYD_DATA[vid] = { ok: true, likes: Number(d.likes) || 0, dislikes: Number(d.dislikes) || 0, rawLikes: Number(d.rawLikes) || 0, rawDislikes: Number(d.rawDislikes) || 0, rating: Number(d.rating) || 0, viewCount: Number(d.viewCount) || 0 };
-                }
+                if (res.ok) { const d = await res.json(); RYD_DATA[vid] = { ok: true, likes: Number(d.likes) || 0, dislikes: Number(d.dislikes) || 0, rawLikes: Number(d.rawLikes) || 0, rawDislikes: Number(d.rawDislikes) || 0, rating: Number(d.rating) || 0, viewCount: Number(d.viewCount) || 0 }; }
             } catch (e) {}
         }));
         renderBattleScoreboard(); renderYtArena(); renderOverviewYt(currentOverviewYtGroup);
@@ -1521,154 +1327,79 @@ function classifyForensicCat(title) {
     if (/호텔|리뷰|후기|카레|족발|우지커피|텍갈이|커피믹스|새마을|피자배달|미니/.test(t)) return 'REVIEW';
     return 'BIZ';
 }
-
-function getDeletedLog() {
-    return loadStored(DC_DELETED_LOG_KEY, []).filter(d => d && d.title && !d.title.includes('비어있습니다') && !d.title.includes('일시 응답 지연'));
-}
-
-function saveDeletedLog(list) {
-    list.sort((a, b) => (b.confirmed ? 1 : 0) - (a.confirmed ? 1 : 0));
-    localStorage.setItem(DC_DELETED_LOG_KEY, JSON.stringify(list.slice(0, 150)));
-    renderDeletedDcLog(list);
-}
-
+function getDeletedLog() { return loadStored(DC_DELETED_LOG_KEY, []).filter(d => d && d.title && !d.title.includes('비어있습니다') && !d.title.includes('일시 응답 지연')); }
+function saveDeletedLog(list) { list.sort((a, b) => (b.confirmed ? 1 : 0) - (a.confirmed ? 1 : 0)); localStorage.setItem(DC_DELETED_LOG_KEY, JSON.stringify(list.slice(0, 150))); renderDeletedDcLog(list); }
 function trackDcPostsAndDeletions() {
-    const prevMap = loadStored(DC_SNAPSHOT_KEY, {});
-    let deletedLog = getDeletedLog();
+    const prevMap = loadStored(DC_SNAPSHOT_KEY, {}); let deletedLog = getDeletedLog();
     const validPosts = DC_POSTS.filter(p => /^\d+$/.test(String(p.no)) && String(p.no) !== '0');
     if (validPosts.length < 15) { renderDcLists(); renderDeletedDcLog(deletedLog); return; }
-
-    const page1Nos = new Set(), page1Titles = new Set();
-    const page2Nos = new Set((DC_PAGE2_META.nos || []).map(String)), page2Titles = new Set(DC_PAGE2_META.titles || []);
-    const currentMap = {}, prevKeys = Object.keys(prevMap);
-    let newCount = 0;
-
+    const page1Nos = new Set(), page1Titles = new Set(), page2Nos = new Set((DC_PAGE2_META.nos || []).map(String)), page2Titles = new Set(DC_PAGE2_META.titles || []);
+    const currentMap = {}, prevKeys = Object.keys(prevMap); let newCount = 0;
     validPosts.forEach((p, idx) => {
         const no = String(p.no), up = parseInt(String(p.upvotes || '0').replace(/,/g, ''), 10);
-        page1Nos.add(no); page1Titles.add(p.title);
-        currentMap[no] = { no, title: p.title, up, views: p.views, date: p.date, link: p.link, rank: idx };
-        if (prevKeys.length >= 15) {
-            if (!prevMap[no]) { dcNewNosSet.add(no); newCount++; }
-            else if (up - (prevMap[no].up || 0) >= 5) dcUpDiffMap[no] = up - (prevMap[no].up || 0);
-        }
+        page1Nos.add(no); page1Titles.add(p.title); currentMap[no] = { no, title: p.title, up, views: p.views, date: p.date, link: p.link, rank: idx };
+        if (prevKeys.length >= 15) { if (!prevMap[no]) { dcNewNosSet.add(no); newCount++; } else if (up - (prevMap[no].up || 0) >= 5) dcUpDiffMap[no] = up - (prevMap[no].up || 0); }
     });
-
     if (prevKeys.length >= 15) {
         Object.values(prevMap).forEach(oldPost => {
             const sNo = String(oldPost.no);
             if (!(page1Nos.has(sNo) || page1Titles.has(oldPost.title) || page2Nos.has(sNo) || page2Titles.has(oldPost.title)) && !ignoredDeletedNos.has(sNo)) {
-                if (!deletedLog.some(d => String(d.no) === sNo)) {
-                    deletedLog.unshift({ ...oldPost, confirmed: false, detectedAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) });
-                }
+                if (!deletedLog.some(d => String(d.no) === sNo)) deletedLog.unshift({ ...oldPost, confirmed: false, detectedAt: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) });
             }
         });
     }
-
     deletedLog = deletedLog.filter(d => d.confirmed || !(page1Nos.has(String(d.no)) || page1Titles.has(d.title) || page2Nos.has(String(d.no)) || page2Titles.has(d.title)));
     localStorage.setItem(DC_SNAPSHOT_KEY, JSON.stringify(currentMap));
-    if (newCount > 0 && newCount < 45) {
-        document.getElementById('dcNewCountBadge').textContent = `🆕 신규 ${newCount}건`;
-        document.getElementById('kpiDcNewSub').textContent = `신규 념글 +${newCount}`;
-    }
-    renderDcLists();
-    saveDeletedLog(deletedLog);
+    if (newCount > 0 && newCount < 45) { document.getElementById('dcNewCountBadge').textContent = `🆕 신규 ${newCount}건`; document.getElementById('kpiDcNewSub').textContent = `신규 념글 +${newCount}`; }
+    renderDcLists(); saveDeletedLog(deletedLog);
 }
-
 function renderDcLists() {
-    const qLow = activeKeywordFilter.toLowerCase();
-    const filtered = DC_POSTS.filter(p => !qLow || (p.title || '').toLowerCase().includes(qLow));
+    const qLow = activeKeywordFilter.toLowerCase(), filtered = DC_POSTS.filter(p => !qLow || (p.title || '').toLowerCase().includes(qLow));
     document.getElementById('dcHeaderTitle').textContent = qLow ? `🦅 골갤 개념글 (🔍 '${activeKeywordFilter}' ${filtered.length}건 / ${DC_POSTS.length})` : `🦅 골목식당 갤러리 개념글 (실시간 ${DC_POSTS.length}선)`;
-    const buildDcRow = (p, compact) => {
-        const sNo = String(p.no);
-        const newTag = dcNewNosSet.has(sNo) ? `<span class="b-new">NEW</span>` : '';
-        const diffTag = dcUpDiffMap[sNo] ? `<span style="color:var(--green); font-weight:700;">▲+${dcUpDiffMap[sNo]}</span>` : '';
-        const archBtn = compact ? '' : `<button class="btn" style="padding:1px 7px; font-size:0.72em;" onclick="manualArchiveDcPost('${sNo}')">+박제</button>`;
-        return `<li class="feed-row"><div class="meta-row"><div style="display:flex; align-items:center; gap:5px;">${newTag}<span>${escHtml(p.date)} · 조회 ${escHtml(p.views)} · <b style="color:var(--red);">추천 ${escHtml(p.upvotes)}</b></span>${diffTag}</div>${archBtn}</div><a class="row-title" href="${escHtml(p.link)}" target="_blank">${escHtml(p.title)} <span style="color:var(--cyan);">${escHtml(p.comments)}</span></a></li>`;
-    };
+    const buildDcRow = (p, compact) => `<li class="feed-row"><div class="meta-row"><div style="display:flex; align-items:center; gap:5px;">${dcNewNosSet.has(String(p.no)) ? '<span class="b-new">NEW</span>' : ''}<span>${escHtml(p.date)} · 조회 ${escHtml(p.views)} · <b style="color:var(--red);">추천 ${escHtml(p.upvotes)}</b></span>${dcUpDiffMap[String(p.no)] ? `<span style="color:var(--green); font-weight:700;">▲+${dcUpDiffMap[String(p.no)]}</span>` : ''}</div>${compact ? '' : `<button class="btn" style="padding:1px 7px; font-size:0.72em;" onclick="manualArchiveDcPost('${String(p.no)}')">+박제</button>`}</div><a class="row-title" href="${escHtml(p.link)}" target="_blank">${escHtml(p.title)} <span style="color:var(--cyan);">${escHtml(p.comments)}</span></a></li>`;
     document.getElementById('dcFullList').innerHTML = filtered.map(p => buildDcRow(p, false)).join('') || "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
     document.getElementById('overviewDcList').innerHTML = filtered.slice(0, 16).map(p => buildDcRow(p, true)).join('') || "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
 }
-
 function renderDeletedDcLog(deletedLog) {
     const confirmedCnt = deletedLog.filter(d => d.confirmed).length, unconfirmedCnt = deletedLog.length - confirmedCnt;
     document.getElementById('navDelCount').textContent = deletedLog.length;
     document.getElementById('kpiDeletedMain').textContent = `${confirmedCnt}건 확정`;
     document.getElementById('kpiDeletedSub').textContent = unconfirmedCnt > 0 ? `미확인 감지 ${unconfirmedCnt}건 대기` : `누적 박제 ${deletedLog.length}건 보관`;
     document.getElementById('dcDeletedHeadTitle').textContent = `🚨 천안문 박제소 (${deletedLog.length}건 · 📌확정 ${confirmedCnt})`;
-
-    const catCounts = { BIZ: 0, LEGAL: 0, REVIEW: 0, OWNER: 0 };
-    let pmOfficeCount = 0, datedCount = 0;
-    deletedLog.forEach(d => {
-        catCounts[classifyForensicCat(d.title)]++;
-        if (d.detectedAt && d.detectedAt.includes('오후')) { pmOfficeCount++; datedCount++; }
-        else if (d.detectedAt && d.detectedAt.includes('오전')) datedCount++;
-    });
+    const catCounts = { BIZ: 0, LEGAL: 0, REVIEW: 0, OWNER: 0 }; let pmOfficeCount = 0, datedCount = 0;
+    deletedLog.forEach(d => { catCounts[classifyForensicCat(d.title)]++; if (d.detectedAt && d.detectedAt.includes('오후')) { pmOfficeCount++; datedCount++; } else if (d.detectedAt && d.detectedAt.includes('오전')) datedCount++; });
     document.getElementById('forensicTimeHint').textContent = datedCount > 0 ? `오후 일괄삭제 비중: ${Math.round((pmOfficeCount / datedCount) * 100)}% (${pmOfficeCount}/${datedCount})` : '감지 시각 집계 중';
-
-    document.getElementById('forensicStatsGrid').innerHTML = [
-        ['BIZ', '해외·사업파묘', catCounts.BIZ], ['LEGAL', '고소·법적·제재', catCounts.LEGAL],
-        ['REVIEW', '품질·후기·우지', catCounts.REVIEW], ['OWNER', '오너·가족·인신', catCounts.OWNER]
-    ].map(([code, lbl, num]) => `<div class="f-stat ${activeForensicCat === code ? 'active' : ''}" onclick="setForensicCat('${code}')"><div class="f-stat-lbl">${lbl}</div><div class="f-stat-num">${num}</div></div>`).join('');
-
-    const qLow = activeKeywordFilter.toLowerCase();
-    const visible = deletedLog.filter(d => (!qLow || (d.title || '').toLowerCase().includes(qLow)) && (activeForensicCat === 'ALL' || classifyForensicCat(d.title) === activeForensicCat));
+    document.getElementById('forensicStatsGrid').innerHTML = [['BIZ', '해외·사업파묘', catCounts.BIZ], ['LEGAL', '고소·법적·제재', catCounts.LEGAL], ['REVIEW', '품질·후기·우지', catCounts.REVIEW], ['OWNER', '오너·가족·인신', catCounts.OWNER]].map(([c, l, n]) => `<div class="f-stat ${activeForensicCat === c ? 'active' : ''}" onclick="setForensicCat('${c}')"><div class="f-stat-lbl">${l}</div><div class="f-stat-num">${n}</div></div>`).join('');
+    const qLow = activeKeywordFilter.toLowerCase(), visible = deletedLog.filter(d => (!qLow || (d.title || '').toLowerCase().includes(qLow)) && (activeForensicCat === 'ALL' || classifyForensicCat(d.title) === activeForensicCat));
     const catBadgeMap = { BIZ: ['사업·파묘', 'b-pr'], LEGAL: ['법적·고소', 'b-risk'], REVIEW: ['품질·후기', 'b-gen'], OWNER: ['오너·가족', 'b-risk'] };
-
     document.getElementById('dcDeletedList').innerHTML = visible.length ? visible.map(d => {
-        const sNo = String(d.no), [cName, cCls] = catBadgeMap[classifyForensicCat(d.title)];
-        const statusB = d.confirmed ? `<span class="badge" style="background:#be123c; color:#fff;">📌 확정</span>` : `<span class="badge b-risk">❓ 확인대기</span>`;
-        const link = d.link || `https://gall.dcinside.com/board/view/?id=bjwstreet&no=${sNo}`;
-        return `<li class="feed-row" style="${d.confirmed ? 'border-left:3px solid var(--red); background:rgba(255,77,109,0.05); margin-bottom:4px;' : ''}"><div class="meta-row"><div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">${statusB}<span class="badge ${cCls}">${cName}</span><span>#${sNo} · 감지 ${escHtml(d.detectedAt || '-')} · 추천 <b style="color:var(--red);">${escHtml(d.up)}</b></span></div><div style="display:flex; gap:4px;"><button class="btn btn-cyan" style="padding:1px 6px; font-size:0.72em;" onclick="openSidePopup('${escJsAttr(link)}', 'dc_verify')">🔍 확인</button><button class="btn ${d.confirmed ? '' : 'btn-red'}" style="padding:1px 6px; font-size:0.72em;" onclick="toggleConfirmDeletedPost('${sNo}')">${d.confirmed ? '해제' : '📌확정'}</button><button class="btn" style="padding:1px 6px; font-size:0.72em; color:var(--red);" onclick="removeSingleDeletedPost('${sNo}')">✕</button></div></div><a class="row-title" href="${escHtml(link)}" target="_blank">🗑️ ${escHtml(d.title)}</a></li>`;
+        const sNo = String(d.no), [cName, cCls] = catBadgeMap[classifyForensicCat(d.title)], link = d.link || `https://gall.dcinside.com/board/view/?id=bjwstreet&no=${sNo}`;
+        return `<li class="feed-row" style="${d.confirmed ? 'border-left:3px solid var(--red); background:rgba(255,77,109,0.05); margin-bottom:4px;' : ''}"><div class="meta-row"><div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">${d.confirmed ? '<span class="badge" style="background:#be123c; color:#fff;">📌 확정</span>' : '<span class="badge b-risk">❓ 확인대기</span>'}<span class="badge ${cCls}">${cName}</span><span>#${sNo} · 감지 ${escHtml(d.detectedAt || '-')} · 추천 <b style="color:var(--red);">${escHtml(d.up)}</b></span></div><div style="display:flex; gap:4px;"><button class="btn btn-cyan" style="padding:1px 6px; font-size:0.72em;" onclick="openSidePopup('${escJsAttr(link)}', 'dc_verify')">🔍 확인</button><button class="btn ${d.confirmed ? '' : 'btn-red'}" style="padding:1px 6px; font-size:0.72em;" onclick="toggleConfirmDeletedPost('${sNo}')">${d.confirmed ? '해제' : '📌확정'}</button><button class="btn" style="padding:1px 6px; font-size:0.72em; color:var(--red);" onclick="removeSingleDeletedPost('${sNo}')">✕</button></div></div><a class="row-title" href="${escHtml(link)}" target="_blank">🗑️ ${escHtml(d.title)}</a></li>`;
     }).join('') : "<li class='feed-row' style='color:var(--muted);'>표시할 박제 항목이 없습니다.</li>";
 }
-
 function setForensicCat(code) { activeForensicCat = (activeForensicCat === code) ? 'ALL' : code; renderDeletedDcLog(getDeletedLog()); }
 function toggleConfirmDeletedPost(no) { const l = getDeletedLog(); const t = l.find(d => String(d.no) === String(no)); if (t) { t.confirmed = !t.confirmed; saveDeletedLog(l); } }
 function removeSingleDeletedPost(no) { ignoredDeletedNos.add(String(no)); localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos).slice(-300))); saveDeletedLog(getDeletedLog().filter(d => String(d.no) !== String(no))); }
 function manualArchiveDcPost(no) {
-    const p = [...DC_POSTS, ...DC_PAGE2_POSTS].find(x => String(x.no) === String(no));
-    if (!p) return;
-    ignoredDeletedNos.delete(String(no));
-    localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos)));
-    const list = getDeletedLog(), existing = list.find(d => String(d.no) === String(no));
-    if (existing) existing.confirmed = true;
-    else list.unshift({ no: String(p.no), title: p.title, up: p.upvotes, views: p.views, date: p.date, link: p.link, confirmed: true, detectedAt: '수동보관' });
+    const p = [...DC_POSTS, ...DC_PAGE2_POSTS].find(x => String(x.no) === String(no)); if (!p) return;
+    ignoredDeletedNos.delete(String(no)); localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos)));
+    const list = getDeletedLog(), ex = list.find(d => String(d.no) === String(no));
+    if (ex) ex.confirmed = true; else list.unshift({ no: String(p.no), title: p.title, up: p.upvotes, views: p.views, date: p.date, link: p.link, confirmed: true, detectedAt: '수동보관' });
     saveDeletedLog(list);
 }
 function pruneAliveFromDeletedLog() {
-    const p1N = new Set(DC_POSTS.map(p => String(p.no))), p1T = new Set(DC_POSTS.map(p => p.title));
-    const p2N = new Set((DC_PAGE2_META.nos || []).map(String)), p2T = new Set(DC_PAGE2_META.titles || []);
+    const p1N = new Set(DC_POSTS.map(p => String(p.no))), p1T = new Set(DC_POSTS.map(p => p.title)), p2N = new Set((DC_PAGE2_META.nos || []).map(String)), p2T = new Set(DC_PAGE2_META.titles || []);
     saveDeletedLog(getDeletedLog().filter(d => d.confirmed || !(p1N.has(String(d.no)) || p1T.has(d.title) || p2N.has(String(d.no)) || p2T.has(d.title))));
 }
-function clearUnconfirmedDeleted() {
-    const list = getDeletedLog();
-    list.forEach(d => { if (!d.confirmed) ignoredDeletedNos.add(String(d.no)); });
-    localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos).slice(-300)));
-    saveDeletedLog(list.filter(d => d.confirmed));
-}
-function clearDeletedHistory() {
-    if (!confirm('박제 확정된 항목을 포함해 전체 기록을 초기화하시겠습니까?')) return;
-    getDeletedLog().forEach(d => ignoredDeletedNos.add(String(d.no)));
-    localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos).slice(-300)));
-    localStorage.setItem(DC_DELETED_LOG_KEY, JSON.stringify([]));
-    renderDeletedDcLog([]);
-}
-function exportDeletedJson() {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(getDeletedLog(), null, 2)], { type: 'application/json' }));
-    a.download = `theborn_tiananmen_archive_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-}
+function clearUnconfirmedDeleted() { const l = getDeletedLog(); l.forEach(d => { if (!d.confirmed) ignoredDeletedNos.add(String(d.no)); }); localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos).slice(-300))); saveDeletedLog(l.filter(d => d.confirmed)); }
+function clearDeletedHistory() { if (!confirm('박제 확정된 항목을 포함해 전체 기록을 초기화하시겠습니까?')) return; getDeletedLog().forEach(d => ignoredDeletedNos.add(String(d.no))); localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos).slice(-300))); localStorage.setItem(DC_DELETED_LOG_KEY, JSON.stringify([])); renderDeletedDcLog([]); }
+function exportDeletedJson() { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(getDeletedLog(), null, 2)], { type: 'application/json' })); a.download = `theborn_tiananmen_archive_${new Date().toISOString().slice(0, 10)}.json`; a.click(); }
 function importDeletedJson(e) {
     const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-        try {
-            const imported = JSON.parse(reader.result); if (!Array.isArray(imported)) throw new Error('Invalid');
-            const current = getDeletedLog();
-            imported.forEach(item => { if (item && item.no && !current.some(c => String(c.no) === String(item.no))) current.push(item); });
-            saveDeletedLog(current); alert(`✅ 총 ${current.length}건으로 병합 복원되었습니다!`);
-        } catch (err) { alert('❌ 올바른 JSON 백업 파일이 아닙니다.'); }
+        try { const imp = JSON.parse(reader.result); if (!Array.isArray(imp)) throw new Error(); const cur = getDeletedLog(); imp.forEach(it => { if (it && it.no && !cur.some(c => String(c.no) === String(it.no))) cur.push(it); }); saveDeletedLog(cur); alert(`✅ 총 ${cur.length}건으로 병합 복원되었습니다!`); }
+        catch (err) { alert('❌ 올바른 JSON 백업 파일이 아닙니다.'); }
     };
     reader.readAsText(file);
 }
@@ -1683,64 +1414,29 @@ function normalizeNoun(word, stopSet, boostList) {
     let w = word.toLowerCase().replace(/[ㄱ-ㅎㅏ-ㅣ]+/g, '');
     if (w.length < 2 || /^\d+$/.test(w) || /^\d+[월일편명개년배위곳잔만원호%시분초분기]+$/.test(w)) return '';
     if (stopSet.has(w) || PRED_REGEX.test(w)) return '';
-    for (const bw of boostList) {
-        const bLow = bw.toLowerCase();
-        if (w === bLow || (w.startsWith(bLow) && w.length <= bLow.length + 2)) return bw;
-    }
+    for (const bw of boostList) { const bLow = bw.toLowerCase(); if (w === bLow || (w.startsWith(bLow) && w.length <= bLow.length + 2)) return bw; }
     const stemmed = w.replace(JOSA_REGEX, '');
     if (stemmed.length >= 2) w = stemmed;
     return (stopSet.has(w) || PRED_REGEX.test(w)) ? '' : w;
 }
-
 function recomputeRadarKeywords() {
-    const stopSet = new Set(userRadarKw.STOP.map(s => s.toLowerCase()));
-    const boostList = [...(userRadarKw.BOOST || [])].sort((a, b) => b.length - a.length);
-    const boostSet = new Set(boostList.map(b => b.toLowerCase()));
-    const freq = {};
-
+    const stopSet = new Set(userRadarKw.STOP.map(s => s.toLowerCase())), boostList = [...(userRadarKw.BOOST || [])].sort((a, b) => b.length - a.length), boostSet = new Set(boostList.map(b => b.toLowerCase())), freq = {};
     RAW_TITLES.forEach(title => {
-        const perTitleSet = new Set();
-        let rem = title;
-        boostList.forEach(bw => {
-            const bLow = bw.toLowerCase();
-            if (rem.toLowerCase().includes(bLow) && !stopSet.has(bLow)) {
-                perTitleSet.add(bw);
-                rem = rem.replace(new RegExp(bw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ');
-            }
-        });
-        (rem.match(/[가-힣A-Za-z0-9]{2,}/g) || []).forEach(rawW => {
-            const norm = normalizeNoun(rawW, stopSet, boostList);
-            if (norm && norm.length >= 2) perTitleSet.add(norm);
-        });
+        const perTitleSet = new Set(); let rem = title;
+        boostList.forEach(bw => { const bLow = bw.toLowerCase(); if (rem.toLowerCase().includes(bLow) && !stopSet.has(bLow)) { perTitleSet.add(bw); rem = rem.replace(new RegExp(bw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' '); } });
+        (rem.match(/[가-힣A-Za-z0-9]{2,}/g) || []).forEach(rawW => { const norm = normalizeNoun(rawW, stopSet, boostList); if (norm && norm.length >= 2) perTitleSet.add(norm); });
         perTitleSet.forEach(tk => { freq[tk] = (freq[tk] || 0) + 1; });
     });
-
     const sorted = Object.entries(freq).filter(([_, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 14);
-    document.getElementById('radarBadgesContainer').innerHTML = sorted.length ? sorted.map(([kw, cnt]) => {
-        const isB = boostSet.has(kw.toLowerCase()), isA = activeKeywordFilter.toLowerCase() === kw.toLowerCase();
-        return `<span class="kw-chip ${isB ? 'boosted' : ''} ${isA ? 'active' : ''}" onclick="toggleRadarFilter('${escJsAttr(kw)}')">#${escHtml(kw)} <b>${cnt}</b><span class="x-ban" title="제외" onclick="event.stopPropagation(); banRadarWord('${escJsAttr(kw)}')">×</span></span>`;
-    }).join('') : "<span class='kw-chip'>#집계된명사없음</span>";
+    document.getElementById('radarBadgesContainer').innerHTML = sorted.length ? sorted.map(([kw, cnt]) => `<span class="kw-chip ${boostSet.has(kw.toLowerCase()) ? 'boosted' : ''} ${activeKeywordFilter.toLowerCase() === kw.toLowerCase() ? 'active' : ''}" onclick="toggleRadarFilter('${escJsAttr(kw)}')">#${escHtml(kw)} <b>${cnt}</b><span class="x-ban" title="제외" onclick="event.stopPropagation(); banRadarWord('${escJsAttr(kw)}')">×</span></span>`).join('') : "<span class='kw-chip'>#집계된명사없음</span>";
 }
-
 function toggleRadarFilter(kw) { applyQuickSearch(activeKeywordFilter.toLowerCase() === kw.toLowerCase() ? '' : kw); }
 function applyQuickSearch(q) {
-    const input = document.getElementById('quickSearchInput');
-    if (input.value !== q) input.value = q;
-    activeKeywordFilter = q.trim();
-    document.getElementById('clearSearchBtn').style.display = activeKeywordFilter ? 'inline-flex' : 'none';
-    recomputeRadarKeywords();
-    renderAllNewsViews();
-    renderDcLists();
-    renderDeletedDcLog(getDeletedLog());
-    renderStatusRadar();
+    const input = document.getElementById('quickSearchInput'); if (input.value !== q) input.value = q;
+    activeKeywordFilter = q.trim(); document.getElementById('clearSearchBtn').style.display = activeKeywordFilter ? 'inline-flex' : 'none';
+    recomputeRadarKeywords(); renderAllNewsViews(); renderDcLists(); renderDeletedDcLog(getDeletedLog()); renderStatusRadar();
 }
-function banRadarWord(w) {
-    if (!userRadarKw.STOP.includes(w)) {
-        userRadarKw.STOP.unshift(w);
-        localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw));
-        renderRadarTags(); recomputeRadarKeywords();
-    }
-}
+function banRadarWord(w) { if (!userRadarKw.STOP.includes(w)) { userRadarKw.STOP.unshift(w); localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw)); renderRadarTags(); recomputeRadarKeywords(); } }
 function renderRadarTags() {
     document.getElementById('tagsRadarBoost').innerHTML = userRadarKw.BOOST.map((kw, i) => `<span class="kw-edit-tag b-pr" onclick="removeRadarKw('BOOST', ${i})">${escHtml(kw)} ×</span>`).join('');
     document.getElementById('tagsRadarStop').innerHTML = userRadarKw.STOP.map((kw, i) => `<span class="kw-edit-tag b-risk" onclick="removeRadarKw('STOP', ${i})">${escHtml(kw)} ×</span>`).join('');
@@ -1748,20 +1444,12 @@ function renderRadarTags() {
 function addRadarKw(type) {
     const input = document.getElementById(type === 'BOOST' ? 'inputRadarBoost' : 'inputRadarStop');
     input.value.trim().split(',').map(s => s.trim()).filter(Boolean).forEach(w => { if (!userRadarKw[type].includes(w)) userRadarKw[type].unshift(w); });
-    input.value = ''; localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw));
-    renderRadarTags(); recomputeRadarKeywords();
+    input.value = ''; localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw)); renderRadarTags(); recomputeRadarKeywords();
 }
 function removeRadarKw(type, idx) { userRadarKw[type].splice(idx, 1); localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw)); renderRadarTags(); recomputeRadarKeywords(); }
 function resetRadarDefault() { localStorage.removeItem(RADAR_STORAGE_KEY); userRadarKw = JSON.parse(JSON.stringify(DEFAULT_RADAR_KW)); renderRadarTags(); recomputeRadarKeywords(); }
-function copyAllPythonConfig() {
-    const pyCode = "NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4);
-    navigator.clipboard.writeText(pyCode).then(() => alert("✅ V27 파이썬 설정 코드가 클립보드에 복사되었습니다!"));
-}
-function switchChart(url, btn) {
-    document.getElementById('stockChartImg').src = url;
-    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-}
+function copyAllPythonConfig() { navigator.clipboard.writeText("NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4)).then(() => alert("✅ V28 파이썬 설정 코드가 클립보드에 복사되었습니다!")); }
+function switchChart(url, btn) { document.getElementById('stockChartImg').src = url; btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
 
 // =============================================================================
 // 🚀 초기 부팅 시퀀스
