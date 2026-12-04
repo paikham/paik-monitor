@@ -576,3 +576,44 @@ button { font-family: inherit; }
     display: flex; justify-content: space-between; align-items: center; gap: 6px;
     font-size: 0.72em; color: var(--muted);
 }
+
+/* ============================================================================= */
+/* 🗺️ V27 기간별 전체 발자취 경로 리본 & 월별 타임라인 그룹 */
+/* ============================================================================= */
+.route-ribbon-box.full-wrap {
+    flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 10px 14px; overflow-x: visible;
+}
+.route-ribbon-flow.wrap-mode {
+    flex-wrap: wrap; gap: 6px; width: 100%;
+}
+.route-node.node-yt {
+    border-color: rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.monthly-timeline-wrap {
+    display: flex; flex-direction: column; gap: 18px;
+    max-height: 760px; overflow-y: auto; padding-right: 4px;
+}
+.monthly-timeline-wrap::-webkit-scrollbar { width: 5px; }
+.monthly-timeline-wrap::-webkit-scrollbar-thumb { background: #2b354a; border-radius: 99px; }
+
+.month-block {
+    display: flex; flex-direction: column; gap: 10px;
+}
+.month-header-bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 8px;
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(14, 18, 28, 0.4));
+    border-left: 3px solid var(--cyan);
+}
+.month-header-title {
+    font-size: 0.9em; font-weight: 800; color: #fff; letter-spacing: -0.2px;
+}
+.month-header-stops {
+    font-size: 0.74em; color: var(--sub); font-weight: 600;
+}
+.fp-card.reg-JP { border-top-color: #f472b6; }
+.fp-card.reg-TW { border-top-color: #2dd4bf; }
+.fp-card.reg-CA { border-top-color: #fb923c; }
