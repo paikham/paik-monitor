@@ -2,16 +2,18 @@ import os
 import re
 import json
 import time
+import html as html_lib
 import requests
 from bs4 import BeautifulSoup
 import feedparser
 from datetime import datetime, timezone, timedelta
+from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urlparse, parse_qs
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
 # ==============================================================================
-# 🎯 [사용자 직접 관리 구역 1] 뉴스 논조 & 감시 라인 키워드 사전 (V23)
+# 🎯 [사용자 직접 관리 구역 1] 뉴스 논조 & 감시 라인 키워드 사전 (V24)
 # ==============================================================================
 NEWS_KEYWORDS = {
     "RISK": [
@@ -22,13 +24,13 @@ NEWS_KEYWORDS = {
         "혐의", "수사", "위생", "비판", "외면", "철수", "갑질", "허위", "과장", "급락",
         "눈물", "손절", "차단", "발각", "기만", "파묘", "지적", "급감", "실태", "문 닫",
         "타격", "순감소", "순감", "꺾였다", "청구포기", "패소", "원산지", "퇴출", "일침",
-        "불똥", "악재", "가중", "무색", "위축", "흔들", "입틀막", "논란"
+        "불똥", "악재", "가중", "무색", "위축", "흔들", "입틀막", "논란", "보복출점"
     ],
     "SHIELD": [
         "최훈민", "최훈민의 심연", "Oh!쎈 이슈", "백종원을 죽이려는 사람들",
         "백종원 까기", "죽을 죄", "조직화된 음모론", "음모론", "피로도",
-        "오너 리스크 해소", "리스크 완화", "억지 민원", "과도한 마녀사냥",
-        "마녀사냥", "백종원 일냈다", "반등 열쇠", "적자 줄였다", "적자 축소", "손실 줄였다"
+        "오너 리스크 해소", "리스크 완화", "과도한 마녀사냥", "마녀사냥",
+        "백종원 일냈다", "반등 열쇠", "적자 줄였다", "적자 축소", "손실 줄였다"
     ],
     "PR": [
         "샌드박스", "크리에이터", "파삭", "양념육", "CP그룹", "태국", "동남아", "원맨쇼",
@@ -51,13 +53,13 @@ NEWS_KEYWORDS = {
 RADAR_KEYWORDS = {
     "BOOST": [
         "벌금형", "과징금", "식품위생법", "농지법", "샌드박스", "크리에이터", "양념육", "파삭", "예산경찰서",
-        "푸드트럭", "장사빠가", "최훈민", "OSEN", "흑백요리사3", "흑백요리사", "신공떡볶이", "신공",
-        "청구포기", "역전우동", "우녹스", "원산지", "빽보이피자", "정보유출", "개인정보", "가맹해지",
-        "KISA", "모욕죄", "펨코", "에펨코리아", "영업손실", "영업적자", "적자수렁", "반토막",
-        "종토방", "변호사X", "모욕산업", "국감", "축제", "폐점", "판결", "안성재", "혐의",
-        "연돈", "오너", "빽다방", "홍콩반점", "연돈볼카츠", "새마을식당", "골목식당", "오너리스크",
-        "소유진", "김재환", "오재나", "탐코", "상하이", "청두", "태국", "예산", "LA",
-        "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크"
+        "푸드트럭", "둘루스", "한신포차", "장사빠가", "최훈민", "OSEN", "흑백요리사3", "흑백요리사",
+        "신공떡볶이", "신공", "청구포기", "역전우동", "우녹스", "원산지", "빽보이피자", "정보유출",
+        "개인정보", "가맹해지", "KISA", "모욕죄", "펨코", "에펨코리아", "영업손실", "영업적자",
+        "적자수렁", "반토막", "종토방", "변호사X", "모욕산업", "국감", "축제", "폐점", "판결",
+        "안성재", "혐의", "연돈", "오너", "빽다방", "홍콩반점", "연돈볼카츠", "새마을식당",
+        "골목식당", "오너리스크", "소유진", "김재환", "오재나", "탐코", "상하이", "청두",
+        "태국", "예산", "LA", "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크"
     ],
     "STOP": [
         "단독", "포토", "칼럼", "데스크칼럼", "인터뷰", "기획", "속보", "신고", "직원", "일반",
@@ -80,10 +82,36 @@ RADAR_KEYWORDS = {
 # ==============================================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+NAVER_CLIENT_ID = os.environ.get("NAVER_CLIENT_ID", "").strip()
+NAVER_CLIENT_SECRET = os.environ.get("NAVER_CLIENT_SECRET", "").strip()
+NAVER_API_HUB_BASE = "https://naverapihub.apigw.ntruss.com/search/v1"
 
 COMMON_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7'
+}
+
+DOMAIN_PRESS_MAP = {
+    'yna.co.kr': '연합뉴스', 'mt.co.kr': '머니투데이', 'hankyung.com': '한국경제',
+    'mk.co.kr': '매일경제', 'sedaily.com': '서울경제', 'edaily.co.kr': '이데일리',
+    'newsis.com': '뉴시스', 'news1.kr': '뉴스1', 'chosun.com': '조선일보',
+    'biz.chosun.com': '조선비즈', 'osen.co.kr': 'OSEN', 'imaeil.com': '매일신문',
+    'hani.co.kr': '한겨레', 'khan.co.kr': '경향신문', 'sports.khan.co.kr': '스포츠경향',
+    'heraldcorp.com': '헤럴드경제', 'zdnet.co.kr': '지디넷코리아', 'munhwa.com': '문화일보',
+    'kyeonggi.com': '경기일보', 'sbs.co.kr': 'SBS', 'imbc.com': 'MBC',
+    'kbs.co.kr': 'KBS', 'jtbc.co.kr': 'JTBC', 'ytn.co.kr': 'YTN',
+    'donga.com': '동아일보', 'joongang.co.kr': '중앙일보', 'fnnews.com': '파이낸셜뉴스',
+    'asiae.co.kr': '아시아경제', 'etoday.co.kr': '이투데이', 'newspim.com': '뉴스핌',
+    'dealsite.co.kr': '딜사이트', 'topstarnews.net': '톱스타뉴스', 'xportsnews.com': '엑스포츠뉴스',
+    'tvreport.co.kr': 'TV리포트', 'sportschosun.com': '스포츠조선', 'newdaily.co.kr': '뉴데일리',
+    'econovill.com': '이코노믹리뷰', 'greened.kr': '녹색경제신문', 'm-i.kr': '매일일보',
+    'shinailbo.co.kr': '신아일보', 'businesspost.co.kr': '비즈니스포스트', 'bbsi.co.kr': 'BBS불교방송',
+    'kpinews.kr': 'KPI뉴스', 'dt.co.kr': '디지털타임스', 'etnews.com': '전자신문',
+    'nocutnews.co.kr': '노컷뉴스', 'ohmynews.com': '오마이뉴스', 'sisajournal.com': '시사저널',
+    'mediatoday.co.kr': '미디어오늘', 'mhnse.com': 'MHN스포츠', 'newsworker.co.kr': '뉴스워커',
+    'primeeconomy.co.kr': '프라임경제', 'dhnews.co.kr': '동행일보', 'tvdaily.co.kr': '티브이데일리',
+    'speconomy.com': '스페셜타임스', 'bntnews.co.kr': 'bnt뉴스', 'tjb.co.kr': 'TJB',
+    'koreadaily.com': '미주중앙일보', 'koreatimes.com': '미주한국일보', 'atlantachosun.com': '애틀랜타조선'
 }
 
 def load_asset(filename):
@@ -106,7 +134,33 @@ def decode_html(res):
     except UnicodeDecodeError:
         return res.content.decode('cp949', 'replace')
 
-# --- 1. 디시인사이드 골목식당 갤러리 개념글 (1·2페이지 동시 수집) ---
+def strip_html_tags(text):
+    s = html_lib.unescape(str(text or ''))
+    return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', s)).strip()
+
+def guess_press_from_url(url):
+    try:
+        host = (urlparse(url).hostname or '').lower().replace('www.', '').replace('m.', '').replace('news.', '')
+        for dom, name in DOMAIN_PRESS_MAP.items():
+            if host == dom or host.endswith('.' + dom):
+                return name
+        return host.split('.')[0].upper() if host else '언론보도'
+    except Exception:
+        return '언론보도'
+
+def parse_pubdate_to_kst(pub_str):
+    if not pub_str:
+        return '최신', 0
+    try:
+        dt = parsedate_to_datetime(pub_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        kst_dt = dt.astimezone(timezone(timedelta(hours=9)))
+        return kst_dt.strftime("%m/%d %H:%M"), int(kst_dt.timestamp())
+    except Exception:
+        return str(pub_str)[:16], 0
+
+# --- 1. 디시인사이드 골목식당 갤러리 개념글 (1·2페이지 전체 수집) ---
 def fetch_dc_page(page_num=1):
     url = f"https://gall.dcinside.com/board/lists/?id=bjwstreet&exception_mode=recommend&page={page_num}"
     headers = {
@@ -116,7 +170,7 @@ def fetch_dc_page(page_num=1):
     }
     for _ in range(2):
         try:
-            response = requests.get(url, headers=headers, timeout=4.5)
+            response = requests.get(url, headers=headers, timeout=4.2)
             soup = BeautifulSoup(decode_html(response), 'html.parser')
             posts = soup.select('.us-post')
             results = []
@@ -142,9 +196,9 @@ def fetch_dc_page(page_num=1):
                     })
             if len(results) >= 10:
                 return results
-            time.sleep(0.3)
+            time.sleep(0.25)
         except Exception:
-            time.sleep(0.3)
+            time.sleep(0.25)
     return []
 
 def get_dc_best_posts_with_page2():
@@ -156,9 +210,25 @@ def get_dc_best_posts_with_page2():
     if not p1:
         p1 = [{'no': 'ERR', 'title': '갤러리 일시 응답 지연 (새로고침 해주세요)', 'link': '#', 'upvotes': '0', 'views': '0', 'comments': '[0]', 'date': '-'}]
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
-    return p1, p2_meta
+    return p1, p2_meta, p2
 
-# --- 2. V23 뉴스 인텔리전스 수집 + 리드문 추출 + 원클릭 본문 리더 엔진 ---
+# --- 2. V24 하이브리드 뉴스 수집 (NCP NAVER API HUB + Bing RSS + Google RSS) ---
+def naver_api_hub_get(endpoint, params):
+    if not (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET):
+        return None
+    headers = {
+        "X-NCP-APIGW-API-KEY-ID": NAVER_CLIENT_ID,
+        "X-NCP-APIGW-API-KEY": NAVER_CLIENT_SECRET,
+        "Accept": "application/json"
+    }
+    try:
+        res = requests.get(f"{NAVER_API_HUB_BASE}/{endpoint}", headers=headers, params=params, timeout=3.2)
+        if res.status_code == 200:
+            return res.json()
+    except Exception:
+        pass
+    return None
+
 def clean_press_suffix(title, press):
     t = title.strip()
     p = press.strip()
@@ -170,7 +240,7 @@ def clean_press_suffix(title, press):
     return t
 
 def clean_snippet_text(raw_snip, title, press):
-    s = re.sub(r'\s+', ' ', str(raw_snip or '')).strip()
+    s = strip_html_tags(raw_snip)
     if not s:
         return ""
     if press and s.endswith(press):
@@ -181,122 +251,204 @@ def clean_snippet_text(raw_snip, title, press):
         return ""
     return s[:220]
 
-def fetch_naver_news_query(q_str, sort_mode='1'):
-    naver_url = f"https://search.naver.com/search.naver?where=news&query={quote(q_str)}&sort={sort_mode}"
+def fetch_naver_hub_news_query(q_str, display=25, sort='date'):
+    data = naver_api_hub_get("news", {"query": q_str, "display": display, "sort": sort})
+    if not data or not data.get('items'):
+        return []
+    items = []
+    for it in data['items']:
+        title = strip_html_tags(it.get('title', ''))
+        if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]):
+            continue
+        if not any(k in title for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사', '한신포차']):
+            continue
+        orig_link = it.get('originallink') or it.get('link') or '#'
+        naver_link = it.get('link') or orig_link
+        press = guess_press_from_url(orig_link)
+        snippet = clean_snippet_text(it.get('description', ''), title, press)
+        date_str, ts = parse_pubdate_to_kst(it.get('pubDate', ''))
+        items.append({
+            'pure_title': title, 'title': title, 'press': press,
+            'link': naver_link, 'read_url': naver_link, 'orig_link': orig_link,
+            'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['N']
+        })
+    return items
+
+def fetch_bing_rss_query(q_str, mkt='ko-KR'):
+    rss_url = f"https://www.bing.com/news/search?q={quote(q_str)}&format=rss&mkt={mkt}"
     items = []
     try:
-        res = requests.get(naver_url, headers=COMMON_HEADERS, timeout=3.8)
-        soup = BeautifulSoup(decode_html(res), 'html.parser')
-        for box in soup.select('.news_area, .bx'):
-            title_el = (
-                box.select_one('.news_tit') or
-                box.select_one('a[data-heatmap-target=".tit"]') or
-                box.select_one('a[href*="news.naver.com"]')
-            )
-            if not title_el:
-                continue
-            raw_t = (title_el.get('title') or title_el.text or '').strip()
-            press_el = box.select_one('.info.press') or box.select_one('.press')
-            press = press_el.text.replace('언론사 선정', '').strip() if press_el else '언론보도'
-            title = clean_press_suffix(raw_t, press)
+        res = requests.get(rss_url, headers=COMMON_HEADERS, timeout=3.8)
+        feed = feedparser.parse(res.content)
+        for entry in feed.entries[:25]:
+            title = strip_html_tags(getattr(entry, 'title', ''))
             if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]):
                 continue
-            if not any(k in title for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사']):
-                continue
-
-            # 본문 리드문(스니펫) 추출
-            dsc_el = (
-                box.select_one('.dsc_txt_wrap') or
-                box.select_one('.api_txt_lines.dsc_txt') or
-                box.select_one('.news_dsc') or
-                box.select_one('a[data-heatmap-target=".body"]')
-            )
-            snippet = clean_snippet_text(dsc_el.get_text(" ", strip=True) if dsc_el else "", title, press)
-
-            # 네이버 뉴스 인링크가 있으면 리더 모드 성공률이 압도적으로 높음
-            naver_link_el = box.select_one('a.info[href*="n.news.naver.com"], a[href*="n.news.naver.com/article"]')
-            orig_link = title_el.get('href', '#')
-            read_url = naver_link_el.get('href') if naver_link_el else orig_link
-
-            info_spans = box.select('span.info')
-            date_str = info_spans[-1].text.strip() if info_spans else '최신'
+            press = strip_html_tags(getattr(entry, 'news_source', '')) or 'Bing뉴스'
+            raw_link = getattr(entry, 'link', '#')
+            # Bing RSS URL 파라미터에서 실제 기사 직링크 추출
+            real_url = raw_link
+            try:
+                qs = parse_qs(urlparse(raw_link).query)
+                if qs.get('url'):
+                    real_url = qs['url'][0]
+            except Exception:
+                pass
+            if press == 'Bing뉴스':
+                press = guess_press_from_url(real_url)
+            snippet = clean_snippet_text(getattr(entry, 'summary', ''), title, press)
+            date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({
                 'pure_title': title, 'title': title, 'press': press,
-                'link': orig_link, 'read_url': read_url,
-                'date': date_str, 'snippet': snippet, 'source': 'NAVER'
+                'link': real_url, 'read_url': real_url, 'orig_link': real_url,
+                'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['B']
             })
     except Exception:
         pass
     return items
 
-def fetch_google_rss_query(rq):
-    rss_url = f"https://news.google.com/rss/search?q={quote(rq)}&hl=ko&gl=KR&ceid=KR:ko"
+def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko'):
+    rss_url = f"https://news.google.com/rss/search?q={quote(rq)}&hl={hl}&gl={gl}&ceid={ceid}"
     items = []
     try:
-        res = requests.get(rss_url, headers=COMMON_HEADERS, timeout=4.2)
+        res = requests.get(rss_url, headers=COMMON_HEADERS, timeout=4.0)
         feed = feedparser.parse(res.content)
-        for entry in feed.entries[:35]:
-            full_t = entry.title
-            if any(sp in full_t for sp in NEWS_KEYWORDS["SPAM"]):
+        for entry in feed.entries[:32]:
+            full_t = strip_html_tags(getattr(entry, 'title', ''))
+            if not full_t or any(sp in full_t for sp in NEWS_KEYWORDS["SPAM"]):
                 continue
             parts = full_t.rsplit(' - ', 1)
             press = parts[1].strip() if len(parts) > 1 else '뉴스'
             pure_t = clean_press_suffix(parts[0], press)
-            if not any(k in pure_t for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사']):
-                continue
-            raw_desc = BeautifulSoup(getattr(entry, 'summary', ''), 'html.parser').get_text(" ", strip=True)
-            snippet = clean_snippet_text(raw_desc, pure_t, press)
-            date_str = entry.published[5:16] if hasattr(entry, 'published') else ''
+            snippet = clean_snippet_text(getattr(entry, 'summary', ''), pure_t, press)
+            date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({
                 'pure_title': pure_t, 'title': pure_t, 'press': press,
-                'link': entry.link, 'read_url': entry.link,
-                'date': date_str, 'snippet': snippet, 'source': 'GOOGLE'
+                'link': entry.link, 'read_url': entry.link, 'orig_link': entry.link,
+                'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['G']
             })
     except Exception:
         pass
     return items
 
 def get_latest_news():
-    naver_tasks = [
-        ("더본코리아 OR 백종원 OR 빽다방 OR 흑백요리사3", '1'),
-        ("더본코리아 OR 백종원 벌금형 OR 과징금 OR 위반 OR 고소 OR 공갈 OR 폐점 OR 적자 OR 순감", '0'),
-        ("백종원 최훈민 OR OSEN OR 까기 OR 음모론 OR 모욕죄 OR 칼럼", '0'),
-        ("더본코리아 OR 백종원 푸드트럭 OR 샌드박스 OR 태국 OR 우녹스", '0')
-    ]
-    rss_tasks = [
-        "백종원 OR 더본코리아 OR 빽다방 OR 흑백요리사3 when:7d",
-        "(백종원 OR 더본코리아) (벌금형 OR 과징금 OR 위반 OR 고소 OR 최훈민 OR OSEN OR 까기) when:14d"
-    ]
-
+    has_naver_key = bool(NAVER_CLIENT_ID and NAVER_CLIENT_SECRET)
     pooled = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        futs = [ex.submit(fetch_naver_news_query, q, s) for q, s in naver_tasks]
-        futs += [ex.submit(fetch_google_rss_query, rq) for rq in rss_tasks]
-        for f in futs:
-            pooled.extend(f.result())
+    naver_ok_count = 0
 
-    # 중복 제거 (리드문이 있는 네이버 수집본 우선 채택)
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        futs = []
+        if has_naver_key:
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 더본코리아", 30, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 벌금 과징금 고소 폐점 적자", 20, 'sim')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 최훈민 OSEN 까기 모욕죄 칼럼", 15, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 미국 LA 둘루스 푸드트럭 한신포차", 15, 'date')))
+
+        futs.append(('B', ex.submit(fetch_bing_rss_query, "백종원 더본코리아")))
+        futs.append(('G', ex.submit(fetch_google_rss_query, "백종원 OR 더본코리아 OR 빽다방 OR 흑백요리사3 when:7d")))
+        futs.append(('G', ex.submit(fetch_google_rss_query, "(백종원 OR 더본코리아) (벌금형 OR 과징금 OR 위반 OR 고소 OR 최훈민 OR OSEN OR 까기 OR 둘루스) when:14d")))
+
+        for src_tag, f in futs:
+            res_list = f.result()
+            if src_tag == 'N':
+                naver_ok_count += len(res_list)
+            pooled.extend(res_list)
+
+    # 교차검증 병합 (네이버 직링크 + 리드문 우선, 구글/빙에서 정확한 한글 언론사명 보강)
     dedup = {}
-    order = []
     for item in pooled:
+        if not any(k in item['pure_title'] for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사', '한신포차']):
+            continue
         key = re.sub(r'\W+', '', item['pure_title'])[:22]
         if not key:
             continue
         if key not in dedup:
             dedup[key] = item
-            order.append(key)
         else:
-            existing = dedup[key]
-            if not existing.get('snippet') and item.get('snippet'):
-                existing['snippet'] = item['snippet']
-            if 'news.google.com' in existing.get('read_url', '') and 'news.google.com' not in item.get('read_url', ''):
-                existing['read_url'] = item['read_url']
+            ex_item = dedup[key]
+            for s in item['sources']:
+                if s not in ex_item['sources']:
+                    ex_item['sources'].append(s)
+            if len(item.get('snippet', '')) > len(ex_item.get('snippet', '')):
+                ex_item['snippet'] = item['snippet']
+            # 네이버 뉴스 인링크가 있으면 최우선 채택
+            if 'n.news.naver.com' in item.get('read_url', '') and 'n.news.naver.com' not in ex_item.get('read_url', ''):
+                ex_item['read_url'] = item['read_url']
+                ex_item['link'] = item['link']
+            elif 'news.google.com' in ex_item.get('read_url', '') and 'news.google.com' not in item.get('read_url', ''):
+                ex_item['read_url'] = item['read_url']
+                ex_item['link'] = item['link']
+            # 영문 호스트명만 잡혔던 언론사명을 구글/빙 한글 언론사명으로 보강
+            if re.match(r'^[A-Z0-9_-]+$', ex_item.get('press', '')) and not re.match(r'^[A-Z0-9_-]+$', item.get('press', '')):
+                ex_item['press'] = item['press']
+            if item.get('_ts', 0) > ex_item.get('_ts', 0):
+                ex_item['_ts'] = item['_ts']
+                ex_item['date'] = item['date']
 
-    final_list = [dedup[k] for k in order[:55]]
-    if not final_list:
-        return [{'title': '뉴스 로딩 실패', 'pure_title': '뉴스 로딩 실패', 'press': '-', 'link': '#', 'read_url': '#', 'date': '-', 'snippet': '', 'source': 'ERR'}]
-    return final_list
+    merged = sorted(dedup.values(), key=lambda x: x.get('_ts', 0), reverse=True)[:60]
+    if not merged:
+        merged = [{'title': '뉴스 로딩 실패', 'pure_title': '뉴스 로딩 실패', 'press': '-', 'link': '#', 'read_url': '#', 'date': '-', 'snippet': '', 'sources': []}]
 
+    api_meta = {
+        'has_key': has_naver_key,
+        'naver_active': naver_ok_count > 0,
+        'naver_count': naver_ok_count
+    }
+    return merged, api_meta
+
+# --- 2-B. 📍 V24 백종원 근황 레이더 수집기 (해외 교민지 + 영문 + NCP 블로그/웹문서) ---
+def fetch_status_radar_feeds():
+    diaspora_items = []
+    sns_web_items = []
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        f_ko_ov = ex.submit(fetch_google_rss_query, '백종원 (미국 OR LA OR 둘루스 OR 애틀랜타 OR 조지아 OR 한신포차 OR 푸드트럭 OR 태국 OR 상하이 OR 방문 OR 근황) when:30d')
+        f_en_ov = ex.submit(fetch_google_rss_query, '"Paik Jong Won" OR "Mr. Paik" OR "Hanshin Pocha" OR "Paik Boy Pizza" when:60d', 'en-US', 'US', 'US:en')
+        f_bing_ov = ex.submit(fetch_bing_rss_query, '백종원 미국 둘루스 한신포차 LA 근황')
+        f_blog = ex.submit(naver_api_hub_get, "blog", {"query": "백종원 근황 미국 둘루스 한신포차 LA", "display": 12, "sort": "date"}) if (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET) else None
+        f_web = ex.submit(naver_api_hub_get, "webkr", {"query": "백종원 근황 목격 인스타 둘루스 LA", "display": 12}) if (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET) else None
+
+        raw_ov = f_ko_ov.result() + f_en_ov.result() + f_bing_ov.result()
+        seen_ov = set()
+        for it in sorted(raw_ov, key=lambda x: x.get('_ts', 0), reverse=True):
+            k = re.sub(r'\W+', '', it['pure_title']).lower()[:22]
+            if k and k not in seen_ov:
+                seen_ov.add(k)
+                diaspora_items.append(it)
+
+        if f_blog:
+            b_data = f_blog.result() or {}
+            for it in b_data.get('items', []):
+                t = strip_html_tags(it.get('title', ''))
+                if t and any(w in t for w in ['백종원', '더본', '한신포차', '빽보이', '빽다방', '둘루스']):
+                    sns_web_items.append({
+                        'type': '블로그', 'title': t,
+                        'snippet': strip_html_tags(it.get('description', ''))[:160],
+                        'author': strip_html_tags(it.get('bloggername', '네이버 블로그')),
+                        'date': it.get('postdate', ''),
+                        'link': it.get('link', '#')
+                    })
+        if f_web:
+            w_data = f_web.result() or {}
+            for it in w_data.get('items', []):
+                t = strip_html_tags(it.get('title', ''))
+                link = it.get('link', '#')
+                if t and any(w in t for w in ['백종원', '더본', '한신포차', '빽보이', 'Mr. Paik', 'Paik']):
+                    tag = '인스타/SNS' if any(d in link for d in ['instagram.com', 'threads.net', 'x.com', 'twitter.com', 'tiktok.com']) else '웹문서'
+                    sns_web_items.append({
+                        'type': tag, 'title': t,
+                        'snippet': strip_html_tags(it.get('description', ''))[:160],
+                        'author': guess_press_from_url(link),
+                        'date': '웹인덱스',
+                        'link': link
+                    })
+
+    return {
+        'overseas': diaspora_items[:20],
+        'sns_web': sns_web_items[:18]
+    }
+
+# --- 2-C. 📖 V24 3단계 본문 리더 (네이버 원문 -> 언론사 직결 -> Jina 우회 프록시) ---
 def is_safe_public_url(url):
     try:
         p = urlparse(url)
@@ -309,21 +461,18 @@ def is_safe_public_url(url):
     except Exception:
         return False
 
-def find_naver_fallback_url(title):
+def find_naver_api_url_by_title(title):
     if not title:
         return ""
-    try:
-        q = re.sub(r'\[[^\]]+\]', '', title).strip()[:36]
-        res = requests.get(f"https://search.naver.com/search.naver?where=news&query={quote(q)}", headers=COMMON_HEADERS, timeout=3.5)
-        soup = BeautifulSoup(decode_html(res), 'html.parser')
-        n_link = soup.select_one('a.info[href*="n.news.naver.com"], a[href*="n.news.naver.com/article"]')
-        if n_link and n_link.get('href'):
-            return n_link.get('href')
-        tit = soup.select_one('.news_tit')
-        if tit and tit.get('href') and 'news.google.com' not in tit.get('href'):
-            return tit.get('href')
-    except Exception:
-        pass
+    q = re.sub(r'\[[^\]]+\]', '', title).strip()[:36]
+    if NAVER_CLIENT_ID and NAVER_CLIENT_SECRET:
+        data = naver_api_hub_get("news", {"query": q, "display": 5, "sort": "sim"})
+        if data and data.get('items'):
+            for it in data['items']:
+                lnk = it.get('link', '')
+                if 'n.news.naver.com' in lnk:
+                    return lnk
+            return data['items'][0].get('originallink') or data['items'][0].get('link') or ""
     return ""
 
 def extract_clean_article_from_html(html_text):
@@ -356,8 +505,7 @@ def extract_clean_article_from_html(html_text):
     if body_node:
         for br in body_node.find_all('br'):
             br.replace_with('\n')
-        raw_text = body_node.get_text('\n')
-        for line in raw_text.split('\n'):
+        for line in body_node.get_text('\n').split('\n'):
             cleaned = re.sub(r'\s+', ' ', line).strip()
             if len(cleaned) >= 18 and not cleaned.startswith(('▶', '※', '☞', 'ⓒ', 'Copyright', '무단 전재', '저작권자')):
                 paragraphs.append(cleaned)
@@ -372,29 +520,54 @@ def extract_clean_article_from_html(html_text):
         m_rep = re.search(r'([가-힣]{2,4})\s*기자', full_text[-300:] if len(full_text) > 300 else full_text)
         if m_rep:
             reporter = m_rep.group(0)
-
     return extracted_title, reporter, paragraphs[:28]
+
+def fetch_via_jina_reader(target_url):
+    try:
+        res = requests.get(
+            f"https://r.jina.ai/{target_url}",
+            headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'X-Return-Format': 'markdown'},
+            timeout=5.5
+        )
+        if res.status_code != 200:
+            return "", []
+        text = res.text
+        body_part = text.split("Markdown Content:", 1)[-1] if "Markdown Content:" in text else text
+        paragraphs = []
+        reporter = ""
+        for raw_line in body_part.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith(('![', '[!', '---', '===', '*', '-', '|', 'http', 'URL Source:', 'Published Time:')):
+                continue
+            line = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', line)
+            line = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', line)
+            line = re.sub(r'^#+\s*', '', line).strip()
+            if len(line) >= 26 and not any(bad in line for bad in ['무단 전재', '재배포 금지', 'Copyright', '로그인', '회원가입', '구독하기', '개인정보처리방침']):
+                paragraphs.append(line)
+        full_t = " ".join(paragraphs)
+        m_rep = re.search(r'([가-힣]{2,4})\s*기자', full_t[-350:] if len(full_t) > 350 else full_t)
+        if m_rep:
+            reporter = m_rep.group(0)
+        return reporter, paragraphs[:24]
+    except Exception:
+        return "", []
 
 def fetch_article_reader_json(target_url, fallback_title=""):
     if not is_safe_public_url(target_url):
         return {'ok': False, 'error': '허용되지 않는 URL 형식입니다.'}
 
     tried_urls = []
-    # 구글 뉴스 우회 링크는 바로 네이버 원문 탐색을 병행
     if 'news.google.com' in target_url and fallback_title:
-        fb = find_naver_fallback_url(fallback_title)
-        if fb and is_safe_public_url(fb):
-            tried_urls.append(fb)
-    tried_urls.append(target_url)
+        nav_u = find_naver_api_url_by_title(fallback_title)
+        if nav_u and is_safe_public_url(nav_u):
+            tried_urls.append(('네이버 원문', nav_u))
+    tried_urls.append(('네이버 원문' if 'n.news.naver.com' in target_url else '언론사 직결', target_url))
 
-    best_paragraphs = []
-    best_title = fallback_title
-    best_reporter = ""
-    resolved_url = target_url
+    best_paragraphs, best_title, best_reporter, resolved_url, engine_used = [], fallback_title, "", target_url, ""
 
-    for u in tried_urls:
+    for eng, u in tried_urls:
         try:
-            res = requests.get(u, headers=COMMON_HEADERS, timeout=5.0, allow_redirects=True)
+            res = requests.get(u, headers=COMMON_HEADERS, timeout=4.2, allow_redirects=True)
             if res.status_code != 200:
                 continue
             ext_title, rep, paras = extract_clean_article_from_html(decode_html(res))
@@ -403,28 +576,36 @@ def fetch_article_reader_json(target_url, fallback_title=""):
                 best_title = ext_title or fallback_title
                 best_reporter = rep
                 resolved_url = res.url
-            if len("".join(best_paragraphs)) >= 250:
+                engine_used = eng
+            if len("".join(best_paragraphs)) >= 240:
                 break
         except Exception:
             pass
 
-    if not best_paragraphs and fallback_title and len(tried_urls) == 1:
-        fb = find_naver_fallback_url(fallback_title)
-        if fb and is_safe_public_url(fb):
+    # 2차 폴백: 일반 언론사 URL에서 본문 추출 실패 시 네이버 API로 네이버 인링크 재탐색
+    if len("".join(best_paragraphs)) < 160 and fallback_title and 'n.news.naver.com' not in target_url:
+        nav_u = find_naver_api_url_by_title(fallback_title)
+        if nav_u and is_safe_public_url(nav_u) and nav_u != target_url:
             try:
-                res = requests.get(fb, headers=COMMON_HEADERS, timeout=4.5, allow_redirects=True)
+                res = requests.get(nav_u, headers=COMMON_HEADERS, timeout=4.0, allow_redirects=True)
                 if res.status_code == 200:
                     ext_title, rep, paras = extract_clean_article_from_html(decode_html(res))
-                    if paras:
-                        best_paragraphs = paras
-                        best_title = ext_title or fallback_title
-                        best_reporter = rep
-                        resolved_url = res.url
+                    if len("".join(paras)) > len("".join(best_paragraphs)):
+                        best_paragraphs, best_title, best_reporter, resolved_url, engine_used = paras, (ext_title or fallback_title), rep, res.url, '네이버 API 원문'
             except Exception:
                 pass
 
+    # 3차 폴백: Jina 무료 우회 리더 프록시 (JS 동적 렌더링 / 봇 차단 돌파)
+    if len("".join(best_paragraphs)) < 140:
+        jina_target = resolved_url if 'news.google.com' not in resolved_url else target_url
+        rep_j, paras_j = fetch_via_jina_reader(jina_target)
+        if len("".join(paras_j)) > len("".join(best_paragraphs)):
+            best_paragraphs = paras_j
+            best_reporter = best_reporter or rep_j
+            engine_used = 'Jina 우회 리더'
+
     if not best_paragraphs:
-        return {'ok': False, 'error': '언론사 차단 또는 동적 로딩 페이지입니다. 우측 상단 [원문 열기 ↗]로 확인해 주세요.', 'resolved_url': resolved_url}
+        return {'ok': False, 'error': '구글 암호화 링크 또는 언론사 강력 차단으로 본문을 가져오지 못했습니다. [원문 직접 열기 ↗]로 확인해 주세요.', 'resolved_url': resolved_url}
 
     full_text = " ".join(best_paragraphs)
     risk_hits = [k for k in NEWS_KEYWORDS["RISK"] if k in full_text][:8]
@@ -432,72 +613,45 @@ def fetch_article_reader_json(target_url, fallback_title=""):
     pr_hits = [k for k in NEWS_KEYWORDS["PR"] if k in full_text][:8]
 
     return {
-        'ok': True,
-        'title': best_title,
-        'reporter': best_reporter,
-        'resolved_url': resolved_url,
+        'ok': True, 'title': best_title, 'reporter': best_reporter,
+        'resolved_url': resolved_url, 'engine': engine_used,
         'paragraphs': best_paragraphs,
-        'analysis': {
-            'risk_hits': risk_hits,
-            'shield_hits': shield_hits,
-            'pr_hits': pr_hits
-        }
+        'analysis': {'risk_hits': risk_hits, 'shield_hits': shield_hits, 'pr_hits': pr_hits}
     }
 
-# --- 3. 네이버 금융 주가 + 펀더멘털/시총 증발 계산 + 전자공시 ---
+# --- 3. 네이버 금융 주가 + 전자공시 ---
 def get_stock_and_disclosures(ticker_code="475560"):
     api_url = f"https://polling.finance.naver.com/api/realtime?query=SERVICE_ITEM:{ticker_code}"
-    total_shares = 14740746
-    paik_shares = 8792850
-    ipo_price = 34000
-    peak_price = 64500
-    low_52w = 12130
-    margin_call_price = 6875
+    total_shares, paik_shares, ipo_price, peak_price, low_52w, margin_call_price = 14740746, 8792850, 34000, 64500, 12130, 6875
 
     stock_info = {
         'price': '오류', 'raw_price': 14100, 'change_str': '-', 'change_plain': '0.00%', 'change_color': '#94a3b8',
         'vol': '-', 'ipo_drop': '-', 'peak_drop': '-', 'margin_safety': 50,
-        'mcap_str': '2,078억 원', 'mcap_lost_str': '-7,429억 원',
-        'paik_val_str': '1,239억 원', 'from_52w_low': '+16.2%',
-        'chart_day': '', 'chart_c_day': '', 'chart_c_week': '', 'chart_c_month': '',
-        'disclosures': []
+        'mcap_str': '2,078억 원', 'mcap_lost_str': '-7,429억 원', 'paik_val_str': '1,239억 원', 'from_52w_low': '+16.2%',
+        'chart_day': '', 'chart_c_day': '', 'chart_c_week': '', 'chart_c_month': '', 'disclosures': []
     }
     try:
-        res = requests.get(api_url, headers=COMMON_HEADERS, timeout=4)
-        data = res.json()
-        item = data['result']['areas'][0]['datas'][0]
-        nv = int(item['nv'])
+        res = requests.get(api_url, headers=COMMON_HEADERS, timeout=3.8)
+        item = res.json()['result']['areas'][0]['datas'][0]
+        nv, cv, cr, rf = int(item['nv']), item['cv'], item['cr'], str(item['rf'])
         stock_info['raw_price'] = nv
         stock_info['price'] = f"{nv:,}"
         stock_info['vol'] = f"{item.get('aq', 0):,}"
-        cv = item['cv']
-        cr = item['cr']
-        rf = str(item['rf'])
         if rf in ['1', '2']:
-            stock_info['change_color'] = '#fb7185'
-            stock_info['change_plain'] = f"▲ {cv:,} (+{cr}%)"
-            stock_info['change_str'] = f"<span style='color:#fb7185; font-weight:700;'>▲ {cv:,} (+{cr}%)</span>"
+            stock_info['change_color'], stock_info['change_str'] = '#fb7185', f"<span style='color:#fb7185; font-weight:700;'>▲ {cv:,} (+{cr}%)</span>"
         elif rf in ['4', '5']:
-            stock_info['change_color'] = '#38bdf8'
-            stock_info['change_plain'] = f"▼ {cv:,} (-{cr}%)"
-            stock_info['change_str'] = f"<span style='color:#38bdf8; font-weight:700;'>▼ {cv:,} (-{cr}%)</span>"
+            stock_info['change_color'], stock_info['change_str'] = '#38bdf8', f"<span style='color:#38bdf8; font-weight:700;'>▼ {cv:,} (-{cr}%)</span>"
         else:
-            stock_info['change_color'] = '#94a3b8'
-            stock_info['change_plain'] = f"- {cv:,} (0.00%)"
-            stock_info['change_str'] = f"<span style='color:#94a3b8; font-weight:700;'>- {cv:,} (0.00%)</span>"
+            stock_info['change_color'], stock_info['change_str'] = '#94a3b8', f"<span style='color:#94a3b8; font-weight:700;'>- {cv:,} (0.00%)</span>"
 
         stock_info['ipo_drop'] = f"{((nv - ipo_price) / ipo_price) * 100:.1f}%"
         stock_info['peak_drop'] = f"{((nv - peak_price) / peak_price) * 100:.1f}%"
-        mcap_eok = int((nv * total_shares) / 100000000)
-        peak_mcap_eok = int((peak_price * total_shares) / 100000000)
-        paik_eok = int((nv * paik_shares) / 100000000)
+        mcap_eok, peak_mcap_eok, paik_eok = int((nv * total_shares) / 100000000), int((peak_price * total_shares) / 100000000), int((nv * paik_shares) / 100000000)
         stock_info['mcap_str'] = f"{mcap_eok:,}억 원"
         stock_info['mcap_lost_str'] = f"-{peak_mcap_eok - mcap_eok:,}억 원"
         stock_info['paik_val_str'] = f"{paik_eok:,}억 원"
         stock_info['from_52w_low'] = f"+{((nv - low_52w) / low_52w) * 100:.1f}%"
-        gauge = int(((nv - margin_call_price) / (ipo_price - margin_call_price)) * 100)
-        stock_info['margin_safety'] = max(5, min(100, gauge))
-
+        stock_info['margin_safety'] = max(5, min(100, int(((nv - margin_call_price) / (ipo_price - margin_call_price)) * 100)))
         cb = int(datetime.now().timestamp())
         stock_info['chart_day'] = f"https://ssl.pstatic.net/imgfinance/chart/item/area/day/{ticker_code}.png?sidcode={cb}"
         stock_info['chart_c_day'] = f"https://ssl.pstatic.net/imgfinance/chart/item/candle/day/{ticker_code}.png?sidcode={cb}"
@@ -508,248 +662,129 @@ def get_stock_and_disclosures(ticker_code="475560"):
 
     disclosures = []
     try:
-        notice_url = f"https://finance.naver.com/item/news_notice.naver?code={ticker_code}&page=1"
-        n_headers = {**COMMON_HEADERS, 'Referer': f"https://finance.naver.com/item/news.naver?code={ticker_code}"}
-        n_res = requests.get(notice_url, headers=n_headers, timeout=4)
+        n_res = requests.get(f"https://finance.naver.com/item/news_notice.naver?code={ticker_code}&page=1", headers={**COMMON_HEADERS, 'Referer': f"https://finance.naver.com/item/news.naver?code={ticker_code}"}, timeout=3.8)
         n_soup = BeautifulSoup(decode_html(n_res), 'html.parser')
         for r in n_soup.select('table.type5 tr'):
             a_el = r.select_one('td.title a')
-            if not a_el:
-                continue
-            d_title = a_el.text.strip()
-            if not d_title:
-                continue
+            if not a_el or not a_el.text.strip(): continue
             href = a_el.get('href', '')
-            d_link = "https://finance.naver.com" + href if href.startswith('/') else href
             tds = r.select('td')
-            d_info = tds[1].text.strip() if len(tds) > 1 else '공시'
-            d_date = tds[2].text.strip() if len(tds) > 2 else ''
-            disclosures.append({'title': d_title, 'link': d_link, 'info': d_info, 'date': d_date})
-            if len(disclosures) >= 6:
-                break
+            disclosures.append({
+                'title': a_el.text.strip(), 'link': ("https://finance.naver.com" + href) if href.startswith('/') else href,
+                'info': tds[1].text.strip() if len(tds) > 1 else '공시', 'date': tds[2].text.strip() if len(tds) > 2 else ''
+            })
+            if len(disclosures) >= 6: break
     except Exception:
         pass
-
     stock_info['disclosures'] = disclosures
     return stock_info
 
-# --- 4. 📺 유튜브 12R 수집 엔진 (오재나·백종원 본채널 12편 + RYD 배틀) ---
+# --- 4. 📺 유튜브 12R 수집 엔진 ---
 YOUTUBE_CHANNELS = [
-    {
-        "key": "OZN", "name": "김재환의 오재나", "group": "CRITIC",
-        "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4",
-        "mode": "LONG_ONLY", "max_videos": 12,
-        "owner_keywords": ["오재나", "studio_OZN"], "search_query": "김재환의 오재나 백종원",
-        "fallback": [
-            {"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "50,000회", "is_short": False},
-            {"vid": "Jp8CJ67Qa2A", "title": "백종원의 쌈밥 점주가 대패삼겹살 1심 판결에 항소한 이유?", "date": "2026-11-30", "views": "532,091회", "is_short": False}
-        ]
-    },
-    {
-        "key": "TAMKO", "name": "탐코 : 탐욕의 코리아", "group": "CRITIC",
-        "handle": "https://www.youtube.com/@tamkorea", "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "LbNF4wQJ9sk",
-        "mode": "LONG_ONLY", "max_videos": 4,
-        "owner_keywords": ["탐코", "탐욕의 코리아", "tamkorea"], "search_query": "탐코 탐욕의 코리아 백종원",
-        "fallback": [{"vid": "LbNF4wQJ9sk", "title": "숫자가 가리키는 백종원의 종말", "date": "2026-11-03", "views": "19,201회", "is_short": False}]
-    },
-    {
-        "key": "SILLOK", "name": "조선연예실록", "group": "CRITIC",
-        "handle": "https://www.youtube.com/@tvsillok", "id": "", "sample_vid": "k5djjpipVbE",
-        "mode": "LONG_ONLY", "max_videos": 4,
-        "owner_keywords": ["조선연예실록", "tvsillok"], "search_query": "조선연예실록 백종원",
-        "fallback": [{"vid": "k5djjpipVbE", "title": "믿었던 빽다방마저 배신하려나?", "date": "2026-11-16", "views": "71,970회", "is_short": False}]
-    },
-    {
-        "key": "PAIK", "name": "백종원 본채널", "group": "OFFICIAL",
-        "handle": "https://www.youtube.com/@paik_jongwon", "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "HYoWo_YLJgU",
-        "mode": "LONG_ONLY", "max_videos": 12,
-        "owner_keywords": ["백종원", "PAIK JONG WON"], "search_query": "백종원 PAIK JONG WON",
-        "fallback": [
-            {"vid": "HYoWo_YLJgU", "title": "미국에서 피자를 팔아봤는데 일이 커졌습니다", "date": "2026-12-03", "views": "76,696회", "is_short": False},
-            {"vid": "6NnIoQ1mOKY", "title": "겨울 바다의 맛을 제대로 담은 통영굴짬뽕 먹으러 왔습니다", "date": "2026-11-13", "views": "1,919,192회", "is_short": False}
-        ]
-    },
-    {
-        "key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL",
-        "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M",
-        "mode": "ALL_LATEST", "max_videos": 4,
-        "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "search_query": "\"Mr. Paik\" Pizza Bulgogi",
-        "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "923회", "is_short": True}]
-    },
-    {
-        "key": "TBK", "name": "TBK (글로벌소스)", "group": "OFFICIAL",
-        "handle": "https://www.youtube.com/@TBK_theborn", "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM",
-        "mode": "ALL_LATEST", "max_videos": 4,
-        "owner_keywords": ["TBK"], "search_query": "TBK 더본코리아 소스",
-        "fallback": [{"vid": "joHpz7hNmEM", "title": "미국에서도 그 맛 그대로, K-부대찌개 초간단 레시피", "date": "2026-06-25", "views": "14,363회", "is_short": False}]
-    },
-    {
-        "key": "TASTY", "name": "더본 테이스티", "group": "OFFICIAL",
-        "handle": "https://www.youtube.com/@theborn_tasty", "id": "", "sample_vid": "gazC1wTYt3k",
-        "mode": "ALL_LATEST", "max_videos": 4,
-        "owner_keywords": ["더본 테이스티", "더본테이스티", "theborn_tasty"], "search_query": "\"더본 테이스티\"",
-        "fallback": [{"vid": "gazC1wTYt3k", "title": "침샘 폭발 주의! 대구의 맛, 막창짬뽕 화보 영상 🎬", "date": "2026-10-20", "views": "111,825회", "is_short": False}]
-    },
-    {
-        "key": "NOW", "name": "더본 NOW", "group": "OFFICIAL",
-        "handle": "https://www.youtube.com/@theborn_now", "id": "", "sample_vid": "nY3ibLP2xbo",
-        "mode": "ALL_LATEST", "max_videos": 4,
-        "owner_keywords": ["더본NOW", "더본 NOW", "theborn_now"], "search_query": "\"더본NOW\"",
-        "fallback": [{"vid": "nY3ibLP2xbo", "title": "바비큐부터 아이스크림까지 무료?!🔥 창녕 산토끼밥상의 특별한 여름", "date": "2026-10-05", "views": "650회", "is_short": False}]
-    }
+    {"key": "OZN", "name": "김재환의 오재나", "group": "CRITIC", "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["오재나", "studio_OZN"], "search_query": "김재환의 오재나 백종원", "fallback": [{"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "50,000회", "is_short": False}]},
+    {"key": "TAMKO", "name": "탐코 : 탐욕의 코리아", "group": "CRITIC", "handle": "https://www.youtube.com/@tamkorea", "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "LbNF4wQJ9sk", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["탐코", "탐욕의 코리아", "tamkorea"], "search_query": "탐코 탐욕의 코리아 백종원", "fallback": [{"vid": "LbNF4wQJ9sk", "title": "숫자가 가리키는 백종원의 종말", "date": "2026-11-03", "views": "19,201회", "is_short": False}]},
+    {"key": "SILLOK", "name": "조선연예실록", "group": "CRITIC", "handle": "https://www.youtube.com/@tvsillok", "id": "", "sample_vid": "k5djjpipVbE", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["조선연예실록", "tvsillok"], "search_query": "조선연예실록 백종원", "fallback": [{"vid": "k5djjpipVbE", "title": "믿었던 빽다방마저 배신하려나?", "date": "2026-11-16", "views": "71,970회", "is_short": False}]},
+    {"key": "PAIK", "name": "백종원 본채널", "group": "OFFICIAL", "handle": "https://www.youtube.com/@paik_jongwon", "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "HYoWo_YLJgU", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["백종원", "PAIK JONG WON"], "search_query": "백종원 PAIK JONG WON", "fallback": [{"vid": "HYoWo_YLJgU", "title": "미국에서 피자를 팔아봤는데 일이 커졌습니다", "date": "2026-12-03", "views": "76,696회", "is_short": False}]},
+    {"key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "search_query": "\"Mr. Paik\" Pizza Bulgogi", "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "923회", "is_short": True}]},
+    {"key": "TBK", "name": "TBK (글로벌소스)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@TBK_theborn", "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["TBK"], "search_query": "TBK 더본코리아 소스", "fallback": [{"vid": "joHpz7hNmEM", "title": "미국에서도 그 맛 그대로, K-부대찌개 초간단 레시피", "date": "2026-06-25", "views": "14,363회", "is_short": False}]},
+    {"key": "TASTY", "name": "더본 테이스티", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_tasty", "id": "", "sample_vid": "gazC1wTYt3k", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본 테이스티", "더본테이스티", "theborn_tasty"], "search_query": "\"더본 테이스티\"", "fallback": [{"vid": "gazC1wTYt3k", "title": "침샘 폭발 주의! 대구의 맛, 막창짬뽕 화보 영상 🎬", "date": "2026-10-20", "views": "111,825회", "is_short": False}]},
+    {"key": "NOW", "name": "더본 NOW", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_now", "id": "", "sample_vid": "nY3ibLP2xbo", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본NOW", "더본 NOW", "theborn_now"], "search_query": "\"더본NOW\"", "fallback": [{"vid": "nY3ibLP2xbo", "title": "바비큐부터 아이스크림까지 무료?!🔥 창녕 산토끼밥상의 특별한 여름", "date": "2026-10-05", "views": "650회", "is_short": False}]}
 ]
 
-INNERTUBE_CONTEXT = {
-    "client": {"hl": "ko", "gl": "KR", "clientName": "WEB", "clientVersion": "2.20251020.01.00"}
-}
+INNERTUBE_CONTEXT = {"client": {"hl": "ko", "gl": "KR", "clientName": "WEB", "clientVersion": "2.20251020.01.00"}}
 
 def format_view_text(v_str):
     v_str = str(v_str).replace('조회수', '').strip()
-    if not v_str:
-        return '집계중'
-    if v_str.isdigit():
-        return f"{int(v_str):,}회"
-    if not v_str.endswith('회') and not v_str.endswith('중'):
-        return v_str + '회'
-    return v_str
+    if not v_str: return '집계중'
+    if v_str.isdigit(): return f"{int(v_str):,}회"
+    return v_str if v_str.endswith(('회', '중')) else v_str + '회'
 
 def parse_view_count_int(v_str):
-    if isinstance(v_str, (int, float)):
-        return int(v_str)
+    if isinstance(v_str, (int, float)): return int(v_str)
     s = str(v_str or '').replace('조회수', '').replace('회', '').replace(',', '').strip()
-    if not s:
-        return 0
     m = re.match(r'^([\d.]+)\s*(억|만|천)?', s)
     if not m:
         digits = re.sub(r'\D+', '', s)
         return int(digits) if digits else 0
-    val = float(m.group(1))
-    unit = m.group(2)
-    mult = {'억': 100000000, '만': 10000, '천': 1000}.get(unit, 1)
-    return int(val * mult)
+    return int(float(m.group(1)) * {'억': 100000000, '만': 10000, '천': 1000}.get(m.group(2), 1))
 
 def format_minutes_to_ko_date(diff_min):
-    if diff_min < 60:
-        return f"{max(1, diff_min)}분 전"
-    hours = diff_min // 60
-    if hours < 24:
-        return f"{hours}시간 전"
-    days = hours // 24
-    if days < 7:
-        return f"{days}일 전"
-    weeks = days // 7
-    if days < 30:
-        return f"{weeks}주 전"
-    months = days // 30
-    if months < 12:
-        return f"{months}개월 전"
-    return f"{days // 365}년 전"
+    if diff_min < 60: return f"{max(1, diff_min)}분 전"
+    h = diff_min // 60
+    if h < 24: return f"{h}시간 전"
+    d = h // 24
+    if d < 7: return f"{d}일 전"
+    if d < 30: return f"{d // 7}주 전"
+    if d < 365: return f"{d // 30}개월 전"
+    return f"{d // 365}년 전"
 
 def parse_ko_age_to_minutes(date_str):
-    if not date_str:
-        return 999999
+    if not date_str: return 999999
     s = str(date_str).strip()
-    if s in ('방금', '오늘', '최신'):
-        return 5
-    if s == '쇼츠':
-        return 50000
+    if s in ('방금', '오늘', '최신'): return 5
     m = re.search(r'(\d+)\s*(초|분|시간|일|주|개월|달|년)', s)
     if m:
-        val = int(m.group(1))
-        unit = m.group(2)
-        mult = {'초': 0.02, '분': 1, '시간': 60, '일': 1440, '주': 10080, '개월': 43200, '달': 43200, '년': 525600}
-        return int(val * mult.get(unit, 1440))
+        return int(int(m.group(1)) * {'초': 0.02, '분': 1, '시간': 60, '일': 1440, '주': 10080, '개월': 43200, '달': 43200, '년': 525600}.get(m.group(2), 1440))
     m_iso = re.match(r'(\d{4})-(\d{2})-(\d{2})', s)
     if m_iso:
         try:
             dt = datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)), tzinfo=timezone(timedelta(hours=9)))
-            now = datetime.now(timezone(timedelta(hours=9)))
-            return max(1, int((now - dt).total_seconds() // 60))
+            return max(1, int((datetime.now(timezone(timedelta(hours=9))) - dt).total_seconds() // 60))
         except Exception:
             pass
     return 999999
 
 def deduplicate_and_sort_videos(videos, max_count=4, reject_older_than_months=18):
-    if not videos:
-        return []
     max_age_min = reject_older_than_months * 43200
     unique_vids, seen_vids, seen_titles = [], set(), set()
     for v in videos:
-        if '_age_min' not in v:
-            v['_age_min'] = parse_ko_age_to_minutes(v.get('date', ''))
-        if 'views_num' not in v:
-            v['views_num'] = parse_view_count_int(v.get('views', ''))
+        v.setdefault('_age_min', parse_ko_age_to_minutes(v.get('date', '')))
+        v.setdefault('views_num', parse_view_count_int(v.get('views', '')))
     for v in sorted(videos, key=lambda x: x['_age_min']):
         vid = v.get('vid') or v.get('link', '').split('v=')[-1].split('/')[-1]
-        clean_t = re.sub(r'^(\[Shorts\]|\[본영상\])\s*', '', v.get('title', ''), flags=re.IGNORECASE)
-        norm_t = re.sub(r'\W+', '', clean_t).lower()[:24]
-        if not vid or not norm_t or vid in seen_vids or norm_t in seen_titles:
+        norm_t = re.sub(r'\W+', '', re.sub(r'^(\[Shorts\]|\[본영상\])\s*', '', v.get('title', ''), flags=re.IGNORECASE)).lower()[:24]
+        if not vid or not norm_t or vid in seen_vids or norm_t in seen_titles or v['_age_min'] > max_age_min:
             continue
-        if v['_age_min'] <= max_age_min:
-            seen_vids.add(vid)
-            seen_titles.add(norm_t)
-            unique_vids.append(v)
+        seen_vids.add(vid); seen_titles.add(norm_t); unique_vids.append(v)
     return unique_vids[:max_count]
 
 def resolve_exact_channel_id(ch):
-    if ch.get('id') and ch['id'].startswith('UC'):
-        return ch['id']
+    if ch.get('id') and ch['id'].startswith('UC'): return ch['id']
     try:
-        res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": ch['handle']}, headers=COMMON_HEADERS, timeout=3)
+        res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": ch['handle']}, headers=COMMON_HEADERS, timeout=2.8)
         if res.status_code == 200:
             cid = res.json().get('endpoint', {}).get('browseEndpoint', {}).get('browseId', '')
-            if cid.startswith('UC'):
-                ch['id'] = cid
-                return cid
+            if cid.startswith('UC'): ch['id'] = cid; return cid
     except Exception:
         pass
-    if ch.get('sample_vid'):
-        try:
-            res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": ch['sample_vid']}, headers=COMMON_HEADERS, timeout=3)
-            if res.status_code == 200:
-                m_cid = re.search(r'"browseId"\s*:\s*"(UC[a-zA-Z0-9_-]{22})"', res.text)
-                if m_cid:
-                    ch['id'] = m_cid.group(1)
-                    return m_cid.group(1)
-        except Exception:
-            pass
     return ""
 
 def fetch_channel_rss_videos(cid):
-    if not cid or not cid.startswith('UC'):
-        return []
+    if not cid or not cid.startswith('UC'): return []
     out = []
     try:
-        res = requests.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", headers=COMMON_HEADERS, timeout=3.5)
-        if res.status_code != 200:
-            return []
+        res = requests.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", headers=COMMON_HEADERS, timeout=3.2)
+        if res.status_code != 200: return []
         feed = feedparser.parse(res.content)
         now_utc = datetime.now(timezone.utc)
         for entry in feed.entries[:15]:
-            vid = getattr(entry, 'yt_videoid', '')
+            vid, title = getattr(entry, 'yt_videoid', ''), getattr(entry, 'title', '').strip()
+            if not vid or not title: continue
             link = getattr(entry, 'link', f"https://www.youtube.com/watch?v={vid}")
-            title = getattr(entry, 'title', '').strip()
-            if not vid or not title:
-                continue
-            is_short = '/shorts/' in link
-            age_min, date_str = 60, "최신"
-            pub_raw = getattr(entry, 'published', '')
-            if pub_raw:
+            is_short, age_min, date_str = ('/shorts/' in link), 60, "최신"
+            if getattr(entry, 'published', ''):
                 try:
-                    dt = datetime.fromisoformat(pub_raw.replace('Z', '+00:00'))
+                    dt = datetime.fromisoformat(entry.published.replace('Z', '+00:00'))
                     age_min = max(1, int((now_utc - dt).total_seconds() // 60))
                     date_str = format_minutes_to_ko_date(age_min)
-                except Exception:
-                    pass
-            views_str, views_num = "집계중", 0
-            media_stats = getattr(entry, 'media_statistics', None)
-            if isinstance(media_stats, dict) and media_stats.get('views'):
-                views_num = int(media_stats['views'])
-                views_str = format_view_text(views_num)
+                except Exception: pass
+            ms = getattr(entry, 'media_statistics', None)
+            views_num = int(ms['views']) if isinstance(ms, dict) and ms.get('views') else 0
             out.append({
                 'vid': vid, 'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
                 'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                'date': date_str, 'views': views_str, 'views_num': views_num, 'is_short': is_short, '_age_min': age_min
+                'date': date_str, 'views': format_view_text(views_num) if views_num else '집계중',
+                'views_num': views_num, 'is_short': is_short, '_age_min': age_min
             })
     except Exception:
         pass
@@ -758,100 +793,69 @@ def fetch_channel_rss_videos(cid):
 def extract_videos_from_innertube(data_node, max_scan=30, owner_keywords=None, target_cid=None, force_long_only=True):
     videos, seen_vids = [], set()
     def walk(obj):
-        if len(videos) >= max_scan:
-            return
+        if len(videos) >= max_scan: return
         if isinstance(obj, dict):
-            if 'channelFeaturedContentRenderer' in obj or 'channelVideoPlayerRenderer' in obj:
-                return
+            if 'channelFeaturedContentRenderer' in obj or 'channelVideoPlayerRenderer' in obj: return
             if 'videoRenderer' in obj:
-                vr = obj['videoRenderer']
-                vid = vr.get('videoId', '')
+                vr = obj['videoRenderer']; vid = vr.get('videoId', '')
                 if vid and vid not in seen_vids:
-                    nav_url = vr.get('navigationEndpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '')
-                    is_short = '/shorts/' in nav_url
-                    if is_short and force_long_only:
-                        return
+                    is_short = '/shorts/' in vr.get('navigationEndpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '')
+                    if is_short and force_long_only: return
                     if owner_keywords or target_cid:
-                        owner_runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', []) or vr.get('shortBylineText', {}).get('runs', [])
-                        owner_name = "".join(r.get('text', '') for r in owner_runs)
-                        owner_id = owner_runs[0].get('navigationEndpoint', {}).get('browseEndpoint', {}).get('browseId', '') if owner_runs else ""
-                        if (owner_name or owner_id) and not ((target_cid and owner_id == target_cid) or (owner_keywords and any(k.lower() in owner_name.lower() for k in owner_keywords))):
-                            return
+                        runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', []) or vr.get('shortBylineText', {}).get('runs', [])
+                        oname = "".join(r.get('text', '') for r in runs)
+                        oid = runs[0].get('navigationEndpoint', {}).get('browseEndpoint', {}).get('browseId', '') if runs else ""
+                        if (oname or oid) and not ((target_cid and oid == target_cid) or (owner_keywords and any(k.lower() in oname.lower() for k in owner_keywords))): return
                     t_runs = vr.get('title', {}).get('runs', [])
                     title = "".join(r.get('text', '') for r in t_runs) if t_runs else vr.get('title', {}).get('simpleText', '')
                     pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', []))).replace('스트리밍 시간:', '').replace('최초 공개:', '').strip()
                     v_raw = vr.get('viewCountText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('viewCountText', {}).get('runs', []))
-                    if '시청 중' in v_raw or '예정' in pub or not pub:
-                        return
-                    if title:
-                        seen_vids.add(vid)
-                        v_fmt = format_view_text(v_raw)
-                        videos.append({
-                            'vid': vid, 'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
-                            'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                            'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_fmt), 'is_short': is_short, '_age_min': parse_ko_age_to_minutes(pub)
-                        })
+                    if '시청 중' in v_raw or '예정' in pub or not pub or not title: return
+                    seen_vids.add(vid); v_fmt = format_view_text(v_raw)
+                    videos.append({
+                        'vid': vid, 'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
+                        'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                        'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_fmt), 'is_short': is_short, '_age_min': parse_ko_age_to_minutes(pub)
+                    })
             else:
-                for v in obj.values():
-                    walk(v)
+                for v in obj.values(): walk(v)
         elif isinstance(obj, list):
-            for item in obj:
-                walk(item)
+            for it in obj: walk(it)
     walk(data_node)
     return videos
 
 def fetch_single_channel(ch):
     cid = resolve_exact_channel_id(ch)
-    mode = ch.get('mode', 'LONG_ONLY')
-    max_vids = int(ch.get('max_videos', 4))
+    mode, max_vids = ch.get('mode', 'LONG_ONLY'), int(ch.get('max_videos', 4))
     max_months = 18 if max_vids >= 10 else 10
     rss_all, tab_long_vids, is_live = [], [], False
     b_url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
-
     if cid.startswith('UC'):
         rss_all = fetch_channel_rss_videos(cid)
-        if rss_all:
-            is_live = True
+        if rss_all: is_live = True
         try:
-            res = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": "EgZ2aWRlb3M="}, headers=COMMON_HEADERS, timeout=3.8)
+            res = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": "EgZ2aWRlb3M="}, headers=COMMON_HEADERS, timeout=3.5)
             if res.status_code == 200:
                 tabs = res.json().get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', [])
                 v_content, v_params = None, None
                 for t in tabs:
                     tr = t.get('tabRenderer', {})
                     if tr.get('title', '') in ('동영상', 'Videos') or tr.get('endpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '').endswith('/videos'):
-                        v_content = tr.get('content')
-                        v_params = tr.get('endpoint', {}).get('browseEndpoint', {}).get('params')
+                        v_content, v_params = tr.get('content'), tr.get('endpoint', {}).get('browseEndpoint', {}).get('params')
                         break
                 scan_limit = max(24, max_vids + 12)
-                if v_content:
-                    tab_long_vids = extract_videos_from_innertube(v_content, scan_limit, force_long_only=True)
+                if v_content: tab_long_vids = extract_videos_from_innertube(v_content, scan_limit, force_long_only=True)
                 elif v_params:
-                    res2 = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": v_params}, headers=COMMON_HEADERS, timeout=3.8)
+                    res2 = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": v_params}, headers=COMMON_HEADERS, timeout=3.5)
                     if res2.status_code == 200:
                         for t2 in res2.json().get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', []):
                             if t2.get('tabRenderer', {}).get('content'):
                                 tab_long_vids.extend(extract_videos_from_innertube(t2['tabRenderer']['content'], scan_limit, force_long_only=True))
-                if tab_long_vids:
-                    is_live = True
-        except Exception:
-            pass
+                if tab_long_vids: is_live = True
+        except Exception: pass
 
     pool = (rss_all + tab_long_vids) if mode == 'ALL_LATEST' else ([v for v in rss_all if not v.get('is_short')] + tab_long_vids)
     vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=max_months)
-
-    if mode != 'ALL_LATEST' and len(vids) < max_vids and ch.get('search_query'):
-        try:
-            res_s = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": ch['search_query'], "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.5)
-            if res_s.status_code == 200:
-                found_s = extract_videos_from_innertube(res_s.json(), 25, owner_keywords=ch.get('owner_keywords'), target_cid=cid, force_long_only=True)
-                if found_s:
-                    is_live = True
-                pool.extend(found_s)
-                vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=max_months)
-        except Exception:
-            pass
-
     if len(vids) < min(4, max_vids):
         for fb in ch.get('fallback', []):
             age_m = parse_ko_age_to_minutes(fb['date'])
@@ -861,72 +865,58 @@ def fetch_single_channel(ch):
                 'views': fb['views'], 'views_num': parse_view_count_int(fb['views']), 'is_short': fb.get('is_short', False), '_age_min': age_m
             })
         vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=max_months)
-
     return {'key': ch['key'], 'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:max_vids], 'is_live': is_live, 'mode': mode, 'max_videos': max_vids}
 
 def fetch_ryd_stats(vid):
     try:
-        res = requests.get(f"https://returnyoutubedislikeapi.com/votes?videoId={vid}", headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'Accept': 'application/json'}, timeout=2.5)
+        res = requests.get(f"https://returnyoutubedislikeapi.com/votes?videoId={vid}", headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'Accept': 'application/json'}, timeout=2.2)
         if res.status_code == 200:
             d = res.json()
-            return vid, {
-                'ok': True, 'likes': int(d.get('likes') or 0), 'dislikes': int(d.get('dislikes') or 0),
-                'rawLikes': int(d.get('rawLikes') or 0), 'rawDislikes': int(d.get('rawDislikes') or 0),
-                'rating': round(float(d.get('rating') or 0), 2), 'viewCount': int(d.get('viewCount') or 0)
-            }
-    except Exception:
-        pass
+            return vid, {'ok': True, 'likes': int(d.get('likes') or 0), 'dislikes': int(d.get('dislikes') or 0), 'rawLikes': int(d.get('rawLikes') or 0), 'rawDislikes': int(d.get('rawDislikes') or 0), 'rating': round(float(d.get('rating') or 0), 2), 'viewCount': int(d.get('viewCount') or 0)}
+    except Exception: pass
     return vid, {'ok': False, 'likes': 0, 'dislikes': 0, 'rawLikes': 0, 'rawDislikes': 0, 'rating': 0, 'viewCount': 0}
 
 def fetch_youtube_hot_search():
     videos, seen_vids = [], set()
     try:
-        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 벌금형 모욕죄", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.5)
+        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 벌금형 모욕죄", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.2)
         if res.status_code == 200:
             def walk(obj):
                 if len(videos) >= 24: return
                 if isinstance(obj, dict):
                     if 'videoRenderer' in obj:
-                        vr = obj['videoRenderer']
-                        vid = vr.get('videoId', '')
+                        vr = obj['videoRenderer']; vid = vr.get('videoId', '')
                         if vid and vid not in seen_vids:
                             t_runs = vr.get('title', {}).get('runs', [])
                             title = "".join(r.get('text', '') for r in t_runs) if t_runs else vr.get('title', {}).get('simpleText', '')
-                            if not any(k in title for k in ['백종원', '더본', '빽다방', '홍콩반점', '연돈', '오재나', '빽보이', '신공', '조선연예실록', '흑백요리사']):
-                                return
-                            owner_runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', [])
-                            ch_name = owner_runs[0].get('text', '유튜브') if owner_runs else '유튜브'
+                            if not any(k in title for k in ['백종원', '더본', '빽다방', '홍콩반점', '연돈', '오재나', '빽보이', '신공', '조선연예실록', '흑백요리사']): return
+                            runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', [])
                             pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', []))).replace('스트리밍 시간:', '').replace('최초 공개:', '').strip()
                             v_raw = vr.get('viewCountText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('viewCountText', {}).get('runs', []))
-                            if '시청 중' in v_raw or '예정' in pub or not pub:
-                                return
-                            seen_vids.add(vid)
-                            v_fmt = format_view_text(v_raw)
-                            videos.append({
-                                'vid': vid, 'title': title, 'channel': ch_name, 'link': f"https://www.youtube.com/watch?v={vid}",
-                                'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg", 'date': pub, 'views': v_fmt,
-                                'views_num': parse_view_count_int(v_fmt), '_age_min': parse_ko_age_to_minutes(pub)
-                            })
+                            if '시청 중' in v_raw or '예정' in pub or not pub: return
+                            seen_vids.add(vid); v_fmt = format_view_text(v_raw)
+                            videos.append({'vid': vid, 'title': title, 'channel': runs[0].get('text', '유튜브') if runs else '유튜브', 'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg", 'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_fmt), '_age_min': parse_ko_age_to_minutes(pub)})
                     else:
                         for v in obj.values(): walk(v)
                 elif isinstance(obj, list):
                     for it in obj: walk(it)
             walk(res.json())
-    except Exception:
-        pass
+    except Exception: pass
     return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
 
-# --- 5. V23 HTML 조립 ---
+# --- 5. V24 HTML 조립 ---
 def generate_html_string():
-    with ThreadPoolExecutor(max_workers=10) as executor:
+    with ThreadPoolExecutor(max_workers=12) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
         f_news = executor.submit(get_latest_news)
+        f_status = executor.submit(fetch_status_radar_feeds)
         f_stock = executor.submit(get_stock_and_disclosures)
         f_yt = [executor.submit(fetch_single_channel, ch) for ch in YOUTUBE_CHANNELS]
         f_yt_search = executor.submit(fetch_youtube_hot_search)
 
-        dc_posts, dc_page2_meta = f_dc.result()
-        news = f_news.result()
+        dc_posts, dc_page2_meta, dc_page2_posts = f_dc.result()
+        news, news_api_meta = f_news.result()
+        status_feeds = f_status.result()
         stock = f_stock.result()
         youtube_data = [f.result() for f in f_yt]
         yt_hot_search = f_yt_search.result()
@@ -946,34 +936,25 @@ def generate_html_string():
 
     kst = timezone(timedelta(hours=9))
     current_time = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
-
-    all_titles_for_radar = (
-        [p['title'] for p in dc_posts if p.get('no') != 'ERR'] +
-        [n['pure_title'] for n in news if '실패' not in n['title']]
-    )
+    all_titles_for_radar = [p['title'] for p in dc_posts if p.get('no') != 'ERR'] + [n['pure_title'] for n in news if '실패' not in n['title']]
 
     payload_json = json.dumps({
-        "dcPosts": dc_posts,
-        "newsItems": news,
-        "ytChannels": youtube_data,
-        "ytSearch": yt_hot_search,
-        "rydData": ryd_map,
-        "defaultNewsKw": NEWS_KEYWORDS,
-        "defaultRadarKw": RADAR_KEYWORDS,
-        "rawTitles": all_titles_for_radar,
-        "dcPage2Meta": dc_page2_meta
+        "dcPosts": dc_posts, "dcPage2Posts": dc_page2_posts, "dcPage2Meta": dc_page2_meta,
+        "newsItems": news, "newsApiMeta": news_api_meta, "statusFeeds": status_feeds,
+        "ytChannels": youtube_data, "ytSearch": yt_hot_search, "rydData": ryd_map,
+        "defaultNewsKw": NEWS_KEYWORDS, "defaultRadarKw": RADAR_KEYWORDS, "rawTitles": all_titles_for_radar
     }, ensure_ascii=False).replace("</", "<\\/")
 
-    disc_html = ""
-    if stock['disclosures']:
-        for d in stock['disclosures']:
-            disc_html += f"""
-            <li class="feed-row">
-                <div class="meta-row"><span>{d['date']}</span><span class="pill-muted">{d['info']}</span></div>
-                <a class="row-title" href="{d['link']}" target="_blank">📑 {d['title']}</a>
-            </li>"""
-    else:
-        disc_html = "<li class='feed-row'><a href='https://dart.fss.or.kr/' target='_blank' style='color:#64748b;'>최근 신규 공시 없음 (DART 바로가기 ↗)</a></li>"
+    disc_html = "".join([
+        f'<li class="feed-row"><div class="meta-row"><span>{d["date"]}</span><span class="pill-muted">{d["info"]}</span></div><a class="row-title" href="{d["link"]}" target="_blank">📑 {d["title"]}</a></li>'
+        for d in stock['disclosures']
+    ]) or "<li class='feed-row'><a href='https://dart.fss.or.kr/' target='_blank' style='color:#64748b;'>최근 신규 공시 없음 (DART 바로가기 ↗)</a></li>"
+
+    api_badge_html = (
+        f'<span class="badge b-green">🟢 NCP API ({news_api_meta["naver_count"]}건) + 구글·빙 교차검증 ON</span>'
+        if news_api_meta['naver_active']
+        else ('<span class="badge b-risk">⚠️ NCP API 키 응답 없음 (인증/권한 확인)</span>' if news_api_meta['has_key'] else '<span class="badge b-pr">🟡 구글·빙 우회 수집 (NCP 키 미설정)</span>')
+    )
 
     css_code = load_asset("style.css")
     js_code = load_asset("app.js")
@@ -984,7 +965,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V23</title>
+    <title>THEBORN OSINT COMMAND · V24</title>
     <style>{css_code}</style>
 </head>
 <body>
@@ -992,49 +973,31 @@ def generate_html_string():
     <aside class="sidebar">
         <div class="brand-box">
             <div class="brand-logos">
-                <div class="brand-logos-top">
-                    <img src="https://clogo.saramin.co.kr/company/logo/201904/01/pp9q4h_a2oy-2rxibo_logo.png" referrerpolicy="no-referrer" alt="더본코리아">
-                </div>
+                <div class="brand-logos-top"><img src="https://clogo.saramin.co.kr/company/logo/201904/01/pp9q4h_a2oy-2rxibo_logo.png" referrerpolicy="no-referrer" alt="더본코리아"></div>
                 <div class="brand-logos-sub">
                     <img src="https://paikdabang.com/wp-content/themes/paikdabang/assets/images/logo.png" referrerpolicy="no-referrer" alt="빽다방">
                     <img src="https://start.theborn.co.kr/images/brand/hongkong/common/logo.png" referrerpolicy="no-referrer" alt="홍콩반점">
                 </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V23 · NEWS DESK</div>
+            <div class="brand-ver">OSINT PRO V24 · HYBRID INTEL</div>
         </div>
 
         <nav class="nav-menu">
-            <button class="nav-btn active" data-view="overview" onclick="switchView('overview')">
-                <span>🏛️ 통합 상황실</span><span class="nav-count">1</span>
-            </button>
-            <button class="nav-btn" data-view="news" onclick="switchView('news')">
-                <span>📰 뉴스 인텔 데스크</span><span class="nav-count" id="navNewsCount">0</span>
-            </button>
-            <button class="nav-btn" data-view="youtube" onclick="switchView('youtube')">
-                <span>🥊 유튜브 12R 전장</span><span class="nav-count" id="navBattleScore">VS</span>
-            </button>
-            <button class="nav-btn" data-view="dc" onclick="switchView('dc')">
-                <span>🦅 골갤 · 천안문</span><span class="nav-count alert" id="navDelCount">0</span>
-            </button>
-            <button class="nav-btn" data-view="finance" onclick="switchView('finance')">
-                <span>📉 주가 · DART</span><span class="nav-count">5</span>
-            </button>
+            <button class="nav-btn active" data-view="overview" onclick="switchView('overview')"><span>🏛️ 통합 상황실</span><span class="nav-count">1</span></button>
+            <button class="nav-btn" data-view="news" onclick="switchView('news')"><span>📰 뉴스 인텔 데스크</span><span class="nav-count" id="navNewsCount">0</span></button>
+            <button class="nav-btn" data-view="youtube" onclick="switchView('youtube')"><span>🥊 유튜브 12R 전장</span><span class="nav-count" id="navBattleScore">VS</span></button>
+            <button class="nav-btn" data-view="dc" onclick="switchView('dc')"><span>🦅 골갤 · 천안문</span><span class="nav-count alert" id="navDelCount">0</span></button>
+            <button class="nav-btn" data-view="finance" onclick="switchView('finance')"><span>📉 주가 · DART</span><span class="nav-count">5</span></button>
+            <button class="nav-btn" data-view="status" onclick="switchView('status')"><span>📍 백종원 근황</span><span class="nav-count" id="navStatusCount">LIVE</span></button>
         </nav>
 
         <div class="rail-widget">
-            <div style="display:flex; justify-content:space-between; color:var(--muted);">
-                <span>475560 더본코리아</span>
-                <span id="railStockDiff" style="color:var(--amber);"></span>
-            </div>
+            <div style="display:flex; justify-content:space-between; color:var(--muted);"><span>475560 더본코리아</span><span id="railStockDiff" style="color:var(--amber);"></span></div>
             <div class="rail-ticker-price" id="currentStockPrice" data-raw="{stock['raw_price']}">{stock['price']}원</div>
             <div style="font-size:0.95em;">{stock['change_str']}</div>
-            <div style="margin-top:8px; font-size:0.85em; color:var(--muted); display:flex; justify-content:space-between;">
-                <span>마진콜(~6,875)</span><span>공모가 {stock['ipo_drop']}</span>
-            </div>
-            <div class="mini-bar">
-                <div style="width:{stock['margin_safety']}%; background:linear-gradient(90deg, var(--red), var(--amber), var(--green));"></div>
-            </div>
+            <div style="margin-top:8px; font-size:0.85em; color:var(--muted); display:flex; justify-content:space-between;"><span>마진콜(~6,875)</span><span>공모가 {stock['ipo_drop']}</span></div>
+            <div class="mini-bar"><div style="width:{stock['margin_safety']}%; background:linear-gradient(90deg, var(--red), var(--amber), var(--green));"></div></div>
         </div>
 
         <div class="rail-shortcut">
@@ -1049,7 +1012,7 @@ def generate_html_string():
         <header class="command-header">
             <div class="search-shell">
                 <span style="color:var(--muted);">🔍</span>
-                <input type="text" id="quickSearchInput" placeholder="뉴스 제목·리드문 + 골갤 + 천안문 통합 즉시 검색..." oninput="applyQuickSearch(this.value)">
+                <input type="text" id="quickSearchInput" placeholder="뉴스 제목·리드문 + 골갤 + 근황 + 천안문 통합 즉시 검색..." oninput="applyQuickSearch(this.value)">
                 <button id="clearSearchBtn" class="btn btn-red" style="display:none; padding:2px 7px; font-size:0.75em;" onclick="applyQuickSearch('')">✕</button>
                 <span class="kbd-hint">/</span>
             </div>
@@ -1132,10 +1095,7 @@ def generate_html_string():
 
                 <div class="grid-3">
                     <div class="panel">
-                        <div class="panel-head">
-                            <span class="panel-title">📰 최신 뉴스 (리드문 · 원문리더)</span>
-                            <button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">인텔데스크 ↗</button>
-                        </div>
+                        <div class="panel-head"><span class="panel-title">📰 최신 뉴스 (리드문 · 원문리더)</span><button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">인텔데스크 ↗</button></div>
                         <ul id="overviewNewsList" class="feed-list" style="max-height:560px;"></ul>
                     </div>
                     <div class="panel">
@@ -1150,22 +1110,19 @@ def generate_html_string():
                         <div id="overviewYtList" class="feed-list" style="max-height:560px;"></div>
                     </div>
                     <div class="panel">
-                        <div class="panel-head">
-                            <span class="panel-title">🦅 골갤 개념글 TOP</span>
-                            <button class="btn btn-red" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('dc')">천안문 포렌식 ↗</button>
-                        </div>
+                        <div class="panel-head"><span class="panel-title">🦅 골갤 개념글 TOP</span><button class="btn btn-red" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('dc')">천안문 포렌식 ↗</button></div>
                         <ul id="overviewDcList" class="feed-list" style="max-height:560px;"></ul>
                     </div>
                 </div>
             </section>
 
-            <!-- VIEW 2: 📰 V23 뉴스 인텔리전스 데스크 (이중 분류 + 리드문 + 본문 리더) -->
+            <!-- VIEW 2: 📰 V24 하이브리드 뉴스 인텔리전스 데스크 -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
                     <div class="panel-head" style="margin-bottom:10px;">
-                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                            <span class="panel-title">📰 V23 뉴스 인텔리전스 데스크</span>
-                            <span style="font-size:0.76em; color:var(--muted);">제목+리드문 통합 판독 · [📖 본문 훑기]로 원문 논조 즉시 검증</span>
+                        <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
+                            <span class="panel-title">📰 V24 하이브리드 뉴스 데스크</span>
+                            {api_badge_html}
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                             <div class="tab-pills">
@@ -1176,7 +1133,6 @@ def generate_html_string():
                         </div>
                     </div>
 
-                    <!-- 논조 3단 미터 -->
                     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:0.8em; font-weight:700; margin-bottom:5px;">
                         <span id="ratioRiskText" style="color:var(--red);">🚨 팩트·리스크 0%</span>
                         <span id="ratioShieldText" style="color:var(--purple);">🎭 쉴드·물타기 0%</span>
@@ -1189,7 +1145,6 @@ def generate_html_string():
                         <div id="newsPrBar" style="background:var(--amber); width:40%; transition:0.3s;"></div>
                     </div>
 
-                    <!-- 2단 필터 바: 이슈 토픽 + 논조 -->
                     <div class="news-filter-bar">
                         <div class="tab-pills" id="newsTopicTabs">
                             <button class="tab-pill active" data-topic="ALL" onclick="setNewsTopic('ALL', this)">전체 토픽</button>
@@ -1208,42 +1163,26 @@ def generate_html_string():
                         </div>
                     </div>
 
-                    <!-- 키워드·감시 기자 관리 드로어 -->
                     <div id="newsKwDrawer" class="drawer-panel" style="margin-top:12px; margin-bottom:0;">
-                        <div style="font-size:0.78em; color:var(--sub); margin-bottom:10px;">
-                            💡 V23부터는 오분류를 일으키던 자동 단어 학습을 끄고, <b>개별 기사 수동 판정 + 아래 4종 키워드 사전</b>으로만 정확하게 판독합니다.
-                        </div>
                         <div class="grid-2" style="gap:12px;">
                             <div>
                                 <div style="font-size:0.78em; color:var(--red); font-weight:700; margin-bottom:5px;">🚨 팩트·리스크 키워드</div>
-                                <div class="kw-input-row">
-                                    <input type="text" id="inputRiskKw" class="kw-input" placeholder="리스크 단어 추가 (쉼표 구분)" onkeydown="if(event.key==='Enter') addNewsKw('RISK')">
-                                    <button class="btn btn-red" onclick="addNewsKw('RISK')">+</button>
-                                </div>
+                                <div class="kw-input-row"><input type="text" id="inputRiskKw" class="kw-input" placeholder="리스크 단어 추가" onkeydown="if(event.key==='Enter') addNewsKw('RISK')"><button class="btn btn-red" onclick="addNewsKw('RISK')">+</button></div>
                                 <div id="tagsRisk" class="kw-tag-wrap"></div>
                             </div>
                             <div>
                                 <div style="font-size:0.78em; color:var(--purple); font-weight:700; margin-bottom:5px;">🎭 쉴드·물타기 감시 라인 (기자·코너·프레임)</div>
-                                <div class="kw-input-row">
-                                    <input type="text" id="inputShieldKw" class="kw-input" placeholder="예: 최훈민, Oh!쎈 이슈, 음모론" onkeydown="if(event.key==='Enter') addNewsKw('SHIELD')">
-                                    <button class="btn btn-purple" onclick="addNewsKw('SHIELD')">+</button>
-                                </div>
+                                <div class="kw-input-row"><input type="text" id="inputShieldKw" class="kw-input" placeholder="예: 최훈민, Oh!쎈 이슈, 음모론" onkeydown="if(event.key==='Enter') addNewsKw('SHIELD')"><button class="btn btn-purple" onclick="addNewsKw('SHIELD')">+</button></div>
                                 <div id="tagsShield" class="kw-tag-wrap"></div>
                             </div>
                             <div>
                                 <div style="font-size:0.78em; color:var(--amber); font-weight:700; margin-bottom:5px;">🎺 홍보·언플 키워드</div>
-                                <div class="kw-input-row">
-                                    <input type="text" id="inputPrKw" class="kw-input" placeholder="홍보·보도자료 단어 추가" onkeydown="if(event.key==='Enter') addNewsKw('PR')">
-                                    <button class="btn btn-gold" onclick="addNewsKw('PR')">+</button>
-                                </div>
+                                <div class="kw-input-row"><input type="text" id="inputPrKw" class="kw-input" placeholder="홍보 단어 추가" onkeydown="if(event.key==='Enter') addNewsKw('PR')"><button class="btn btn-gold" onclick="addNewsKw('PR')">+</button></div>
                                 <div id="tagsPr" class="kw-tag-wrap"></div>
                             </div>
                             <div>
                                 <div style="font-size:0.78em; color:var(--muted); font-weight:700; margin-bottom:5px;">🚫 스팸 제외 단어</div>
-                                <div class="kw-input-row">
-                                    <input type="text" id="inputSpamKw" class="kw-input" placeholder="제외 단어" onkeydown="if(event.key==='Enter') addNewsKw('SPAM')">
-                                    <button class="btn" onclick="addNewsKw('SPAM')">+</button>
-                                </div>
+                                <div class="kw-input-row"><input type="text" id="inputSpamKw" class="kw-input" placeholder="제외 단어" onkeydown="if(event.key==='Enter') addNewsKw('SPAM')"><button class="btn" onclick="addNewsKw('SPAM')">+</button></div>
                                 <div id="tagsSpam" class="kw-tag-wrap"></div>
                             </div>
                         </div>
@@ -1254,46 +1193,35 @@ def generate_html_string():
                     </div>
                 </div>
 
-                <!-- 모드 1: 📖 리더 분할 데스크 (좌: 리드문 기사 피드 / 우: 본문 리더 & 논조 분석기) -->
                 <div id="newsDeskBoard" class="news-desk-grid">
                     <div class="panel">
-                        <div class="panel-head">
-                            <span class="panel-title">📋 수집 기사 피드 (제목 + 본문 리드문)</span>
-                            <span class="badge b-gen" id="deskCountBadge">0건</span>
-                        </div>
+                        <div class="panel-head"><span class="panel-title">📋 수집 기사 피드 (N:네이버API · B:빙 · G:구글)</span><span class="badge b-gen" id="deskCountBadge">0건</span></div>
                         <ul id="newsDeskList" class="feed-list" style="max-height:740px;"></ul>
                     </div>
-
                     <div class="panel reader-pane" id="newsReaderPane">
                         <div id="readerEmptyState" class="reader-empty">
                             <div style="font-size:2.1em; margin-bottom:10px;">📖</div>
-                            <div style="font-weight:700; color:#fff; margin-bottom:6px;">원클릭 본문 리더 대기 중</div>
+                            <div style="font-weight:700; color:#fff; margin-bottom:6px;">3단계 본문 돌파 리더 대기 중</div>
                             <div style="font-size:0.82em; color:var(--muted); line-height:1.6;">
-                                왼쪽 기사 목록에서 <b>[📖 본문 훑기]</b> 버튼을 누르면<br>
-                                광고·팝업 없이 원문 텍스트와 기자명,<br>
-                                본문 내 <b>리스크·쉴드·언플 키워드 밀도</b>를 즉시 분석해 띄워줍니다.
+                                왼쪽 기사에서 <b>[📖 본문 훑기]</b>를 누르면<br>
+                                <b>① 네이버 원문 ➔ ② 언론사 직결 ➔ ③ Jina 우회 프록시</b> 순으로<br>
+                                본문·기자명·논조 키워드 밀도를 자동 분석해 띄워줍니다.
                             </div>
                         </div>
                         <div id="readerContentBox" style="display:none;"></div>
                     </div>
                 </div>
 
-                <!-- 모드 2: ⚔️ 팩트 vs 쉴드·언플 양면 대결 -->
                 <div id="newsSplitBoard" class="grid-2" style="display:none;">
                     <div class="panel" style="border-color:rgba(255,77,109,0.35);">
-                        <div class="panel-head">
-                            <span class="panel-title" style="color:var(--red);">🚨 팩트 · 사법제재 · 리스크</span>
-                            <span class="badge b-risk" id="splitRiskBadge">0건</span>
-                        </div>
+                        <div class="panel-head"><span class="panel-title" style="color:var(--red);">🚨 팩트 · 사법제재 · 리스크</span><span class="badge b-risk" id="splitRiskBadge">0건</span></div>
                         <ul id="newsColRisk" class="feed-list" style="max-height:700px;"></ul>
                     </div>
                     <div class="panel" style="border-color:rgba(192,132,252,0.4);">
                         <div class="panel-head">
                             <span class="panel-title" style="color:var(--purple);">🎭 쉴드·물타기 · 🎺 자본언플</span>
                             <div style="display:flex; gap:6px; align-items:center;">
-                                <label style="font-size:0.76em; color:var(--muted); cursor:pointer; display:flex; align-items:center; gap:4px;">
-                                    <input type="checkbox" id="chkIncludeGenInRight" onchange="renderAllNewsViews()"> 중립 포함
-                                </label>
+                                <label style="font-size:0.76em; color:var(--muted); cursor:pointer; display:flex; align-items:center; gap:4px;"><input type="checkbox" id="chkIncludeGenInRight" onchange="renderAllNewsViews()"> 중립 포함</label>
                                 <span class="badge b-purple" id="splitPrBadge">0건</span>
                             </div>
                         </div>
@@ -1308,7 +1236,7 @@ def generate_html_string():
                     <div class="fight-topbar">
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                             <span class="live-pulse-tag"><span class="live-pulse-dot"></span>LIVE 12R MATCH</span>
-                            <span style="font-size:1.08em; font-weight:900; color:#fff; letter-spacing:-0.3px;">🥊 김재환 PD <span style="color:var(--amber);">VS</span> 백종원 <span style="color:var(--red); font-size:0.86em;">(스폰서 자본 투여)</span></span>
+                            <span style="font-size:1.08em; font-weight:900; color:#fff;">🥊 김재환 PD <span style="color:var(--amber);">VS</span> 백종원 <span style="color:var(--red); font-size:0.86em;">(스폰서 자본 투여)</span></span>
                             <span class="badge b-pr" id="rydStatusBadge">RYD 표본 수집중...</span>
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -1320,35 +1248,20 @@ def generate_html_string():
                             <button class="btn btn-cyan" style="padding:4px 9px; font-size:0.75em;" onclick="refreshRydFromBrowser(true)">🔄 RYD 재조회</button>
                         </div>
                     </div>
-
                     <div class="hud-stage">
                         <div class="fighter-hud left">
-                            <div class="hud-name-row">
-                                <span class="hud-fighter-name">🎬 김재환 PD <span style="font-size:0.72em; color:var(--green); font-weight:700;">ORGANIC</span></span>
-                                <span class="hud-big-pct" id="oznHudPct" style="color:var(--green);">-</span>
-                            </div>
+                            <div class="hud-name-row"><span class="hud-fighter-name">🎬 김재환 PD <span style="font-size:0.72em; color:var(--green);">ORGANIC</span></span><span class="hud-big-pct" id="oznHudPct" style="color:var(--green);">-</span></div>
                             <div class="hp-track"><div class="hp-fill-green" id="oznHpBar" style="width:50%;"></div></div>
                             <div class="hud-sub-stats" id="oznHudStats">데이터 로딩 중...</div>
                         </div>
-
-                        <div class="vs-center-box">
-                            <div class="vs-core">VS</div>
-                            <div class="round-score-pill" id="roundScorePill">0 : 0</div>
-                            <span class="verdict-chip b-pr" id="battleVerdictChip">판정 대기중</span>
-                        </div>
-
+                        <div class="vs-center-box"><div class="vs-core">VS</div><div class="round-score-pill" id="roundScorePill">0 : 0</div><span class="verdict-chip b-pr" id="battleVerdictChip">판정 대기중</span></div>
                         <div class="fighter-hud right">
-                            <div class="hud-name-row">
-                                <span class="hud-fighter-name"><span style="font-size:0.72em; color:var(--red); font-weight:700;">SPONSORED</span> 백종원 본채널 💸</span>
-                                <span class="hud-big-pct" id="paikHudPct" style="color:var(--red);">-</span>
-                            </div>
+                            <div class="hud-name-row"><span class="hud-fighter-name"><span style="font-size:0.72em; color:var(--red);">SPONSORED</span> 백종원 본채널 💸</span><span class="hud-big-pct" id="paikHudPct" style="color:var(--red);">-</span></div>
                             <div class="hp-track"><div class="hp-fill-red" id="paikHpBar" style="width:50%;"></div></div>
                             <div class="hud-sub-stats" id="paikHudStats">데이터 로딩 중...</div>
                         </div>
                     </div>
-
                     <div class="rounds-grid" id="roundsGrid"></div>
-
                     <div class="momentum-panel">
                         <div class="momentum-head">
                             <span style="font-weight:800; color:#fff;">📈 최근 12편 라운드별 추이 (막대 클릭 시 즉시 재생)</span>
@@ -1359,13 +1272,11 @@ def generate_html_string():
                         </div>
                         <div class="momentum-dual" id="momentumDualChart"></div>
                     </div>
-
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:9px; font-size:0.71em; color:var(--muted);">
+                    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:9px; font-size:0.71em; color:var(--muted);">
                         <span>💡 백종원 채널은 좋아요 수 비공개 상태이므로 <b>RYD 확장프로그램 실측 표본(rawLikes/rawDislikes)</b>을 직접 비교합니다.</span>
                         <span>Data: <a href="https://returnyoutubedislike.com" target="_blank" style="color:var(--cyan); text-decoration:underline;">Return YouTube Dislike API</a></span>
                     </div>
                 </div>
-
                 <div class="panel" style="margin-bottom:14px; padding:10px 16px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                         <span style="font-size:0.88em; font-weight:700; color:var(--sub);">📺 채널별 컴팩트 라이브 피드 (오재나·백종원 최근 12편 / 서브 채널 4편)</span>
@@ -1375,24 +1286,16 @@ def generate_html_string():
                         </div>
                     </div>
                 </div>
-
                 <div id="ytVersusContainer" class="grid-2">
                     <div class="panel" style="border-color:rgba(16,185,129,0.35);">
-                        <div class="panel-head">
-                            <span class="panel-title" style="color:var(--green);">⚡ 비판 진영 (오재나 12편 · 탐코 · 조선연예실록)</span>
-                            <span class="badge b-green">오가닉 + RYD</span>
-                        </div>
+                        <div class="panel-head"><span class="panel-title" style="color:var(--green);">⚡ 비판 진영 (오재나 12편 · 탐코 · 조선연예실록)</span><span class="badge b-green">오가닉 + RYD</span></div>
                         <div id="ytCriticArena"></div>
                     </div>
                     <div class="panel" style="border-color:rgba(255,77,109,0.35);">
-                        <div class="panel-head">
-                            <span class="panel-title" style="color:var(--red);">🛡️ 백종원 본채널 12편 · 더본 공식 (+미국채널)</span>
-                            <span class="badge b-risk">본채널 12편 / 서브 통합</span>
-                        </div>
+                        <div class="panel-head"><span class="panel-title" style="color:var(--red);">🛡️ 백종원 본채널 12편 · 더본 공식 (+미국채널)</span><span class="badge b-risk">본채널 12편 / 서브 통합</span></div>
                         <div id="ytOfficialArena"></div>
                     </div>
                 </div>
-
                 <div id="ytSearchContainer" class="panel" style="display:none;">
                     <div class="panel-head"><span class="panel-title">🔥 전체 유튜브 최신 이슈 검색 결과</span></div>
                     <div id="ytSearchArena"></div>
@@ -1403,13 +1306,9 @@ def generate_html_string():
             <section id="view-dc" class="view-section">
                 <div class="grid-dc">
                     <div class="panel">
-                        <div class="panel-head">
-                            <span class="panel-title" id="dcHeaderTitle">🦅 골목식당 갤러리 개념글 (실시간 50선)</span>
-                            <span id="dcNewCountBadge" style="font-size:0.78em; color:var(--green); font-weight:700;"></span>
-                        </div>
+                        <div class="panel-head"><span class="panel-title" id="dcHeaderTitle">🦅 골목식당 갤러리 개념글 (실시간 50선)</span><span id="dcNewCountBadge" style="font-size:0.78em; color:var(--green); font-weight:700;"></span></div>
                         <ul id="dcFullList" class="feed-list" style="max-height:740px;"></ul>
                     </div>
-
                     <div class="panel" style="border-color:rgba(255,77,109,0.4);">
                         <div class="panel-head">
                             <span class="panel-title" style="color:var(--red);" id="dcDeletedHeadTitle">🚨 천안문 박제소 · 포렌식</span>
@@ -1419,27 +1318,21 @@ def generate_html_string():
                                 <input type="file" id="importJsonFile" accept=".json" style="display:none;" onchange="importDeletedJson(event)">
                             </div>
                         </div>
-
                         <div class="forensic-box">
-                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78em;">
-                                <span style="color:var(--amber); font-weight:700;">📊 삭제 유형 자동 분류 (클릭해 필터)</span>
-                                <span id="forensicTimeHint" style="color:var(--muted);"></span>
-                            </div>
+                            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78em;"><span style="color:var(--amber); font-weight:700;">📊 삭제 유형 자동 분류 (클릭해 필터)</span><span id="forensicTimeHint" style="color:var(--muted);"></span></div>
                             <div class="forensic-cats" id="forensicStatsGrid"></div>
                         </div>
-
                         <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px;">
                             <button class="btn btn-cyan" style="padding:3px 8px; font-size:0.74em;" onclick="pruneAliveFromDeletedLog()">🧹 1·2P 생존글 정리</button>
                             <button class="btn" style="padding:3px 8px; font-size:0.74em;" onclick="clearUnconfirmedDeleted()">🧹 미확정 비우기</button>
                             <button class="btn btn-red" style="padding:3px 8px; font-size:0.74em;" onclick="clearDeletedHistory()">🗑️ 전체 초기화</button>
                         </div>
-
                         <ul id="dcDeletedList" class="feed-list" style="max-height:560px;"></ul>
                     </div>
                 </div>
             </section>
 
-            <!-- VIEW 5: 📉 주가 · DART 공시 · 커뮤니티 허브 -->
+            <!-- VIEW 5: 📉 주가 · DART 공시 -->
             <section id="view-finance" class="view-section">
                 <div class="grid-dc">
                     <div class="panel">
@@ -1460,12 +1353,8 @@ def generate_html_string():
                             <div class="kpi-card"><div class="kpi-top"><span>EPS (적자전환)</span></div><div class="kpi-main" style="font-size:1.25em; color:var(--red);">-441원</div></div>
                         </div>
                     </div>
-
                     <div style="display:flex; flex-direction:column; gap:16px;">
-                        <div class="panel">
-                            <div class="panel-head"><span class="panel-title">📑 최근 전자공시 (DART 연동)</span></div>
-                            <ul class="feed-list" style="max-height:260px;">{disc_html}</ul>
-                        </div>
+                        <div class="panel"><div class="panel-head"><span class="panel-title">📑 최근 전자공시 (DART 연동)</span></div><ul class="feed-list" style="max-height:260px;">{disc_html}</ul></div>
                         <div class="panel">
                             <div class="panel-head"><span class="panel-title">🤬 실시간 종토방 · 커뮤니티 런처</span></div>
                             <div style="display:flex; flex-direction:column; gap:8px;">
@@ -1475,6 +1364,60 @@ def generate_html_string():
                                 <button class="rail-link-btn" style="padding:12px;" onclick="openSidePopup('https://dart.fss.or.kr/', 'dart_fss')"><span>🪟 금융감독원 전자공시시스템 (DART)</span><span>↗</span></button>
                             </div>
                         </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- VIEW 6: 📍 V24 백종원 근황 & 해외 동선 레이더 -->
+            <section id="view-status" class="view-section">
+                <div class="panel" style="margin-bottom:16px; border-color:rgba(56,189,248,0.4);">
+                    <div class="panel-head">
+                        <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
+                            <span class="panel-title">📍 백종원 동선 · 주요 일정 D-Day 보드</span>
+                            <span class="badge b-cyan" style="background:var(--cyan-dim); color:var(--cyan);">실시간 카운트다운</span>
+                        </div>
+                        <button class="btn btn-cyan" style="padding:4px 10px; font-size:0.76em;" onclick="toggleDrawer('pinAddDrawer')">+ 동선/일정 직접 핀 추가</button>
+                    </div>
+
+                    <div id="pinAddDrawer" class="drawer-panel" style="margin-bottom:12px;">
+                        <div class="kw-input-row" style="flex-wrap:wrap;">
+                            <input type="text" id="pinDateInput" class="kw-input" style="max-width:150px;" placeholder="날짜 (예: 2026-12-10)">
+                            <input type="text" id="pinLocInput" class="kw-input" style="max-width:170px;" placeholder="장소/구분 (예: 미국 LA)">
+                            <input type="text" id="pinTitleInput" class="kw-input" placeholder="일정·목격 내용 입력">
+                            <button class="btn btn-cyan" onclick="addCustomStatusPin()">+ 핀 저장</button>
+                        </div>
+                    </div>
+
+                    <div id="statusTimelineGrid" class="status-timeline-grid"></div>
+                </div>
+
+                <!-- 해외 SNS · 현지 채널 원클릭 감시 런처 -->
+                <div class="panel" style="margin-bottom:16px; padding:12px 16px;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <span style="font-size:0.84em; font-weight:700; color:var(--amber);">🛰️ 해외 SNS · 현지 매장 원클릭 감시 런처</span>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            <button class="btn" onclick="openSidePopup('https://www.instagram.com/tbk.us/', 'ig_tbkus')">📸 인스타 @tbk.us (Mr.Paik)</button>
+                            <button class="btn" onclick="openSidePopup('https://www.instagram.com/hanshinpocha.duluth/', 'ig_duluth')">📸 인스타 둘루스 한신포차</button>
+                            <button class="btn" onclick="openSidePopup('https://www.youtube.com/@mr.paik_us_official/streams', 'yt_mrpaik')">▶️ Mr. Paik 라이브 탭</button>
+                            <button class="btn btn-cyan" onclick="openSidePopup('https://www.google.com/search?q=site:instagram.com+%22Paik+Jong+Won%22+OR+%22%EB%B0%B1%EC%A2%85%EC%9B%90%22&tbs=qdr:w', 'g_insta')">🔎 구글 인스타 최근1주</button>
+                            <button class="btn btn-cyan" onclick="openSidePopup('https://x.com/search?q=%EB%B0%B1%EC%A2%85%EC%9B%90%20(%EB%AF%B8%EA%B5%AD%20OR%20LA%20OR%20%EB%91%98%EB%A3%A8%EC%8A%A4%20OR%20%EB%AA%A9%EA%B2%A9)&f=live', 'x_live')">𝕏 실시간 목격 검색</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3분할 실시간 근황 레이더 -->
+                <div class="grid-3">
+                    <div class="panel" style="border-color:rgba(16,185,129,0.35);">
+                        <div class="panel-head"><span class="panel-title" style="color:var(--green);">🦅 골갤 목격·속보·근황 (1·2P 스캔)</span><span class="badge b-green" id="statusDcBadge">0건</span></div>
+                        <ul id="statusDcList" class="feed-list" style="max-height:600px;"></ul>
+                    </div>
+                    <div class="panel" style="border-color:rgba(56,189,248,0.35);">
+                        <div class="panel-head"><span class="panel-title" style="color:var(--cyan);">🌎 미주 교민지 · 영문 동선 트래커</span><span class="badge b-gen" id="statusOverseasBadge">0건</span></div>
+                        <ul id="statusOverseasList" class="feed-list" style="max-height:600px;"></ul>
+                    </div>
+                    <div class="panel" style="border-color:rgba(251,191,36,0.35);">
+                        <div class="panel-head"><span class="panel-title" style="color:var(--amber);">📱 블로그 · 웹 · SNS 근황 스캐너</span><span class="badge b-pr" id="statusSnsBadge">0건</span></div>
+                        <ul id="statusSnsList" class="feed-list" style="max-height:600px;"></ul>
                     </div>
                 </div>
             </section>
@@ -1492,7 +1435,6 @@ class handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
 
-        # 📖 V23 원클릭 본문 리더 API 엔드포인트
         if qs.get('action', [''])[0] == 'read':
             target_url = qs.get('url', [''])[0]
             fallback_title = qs.get('title', [''])[0]
@@ -1510,11 +1452,9 @@ class handler(BaseHTTPRequestHandler):
             html_content = generate_html_string()
             self.wfile.write(html_content.encode('utf-8'))
         except Exception as e:
-            error_msg = f"<html><body style='background:#090b10;color:#fff;padding:24px;'><h1>로딩 중 에러 발생</h1><p>{e}</p></body></html>"
-            self.wfile.write(error_msg.encode('utf-8'))
+            self.wfile.write(f"<html><body style='background:#090b10;color:#fff;padding:24px;'><h1>로딩 중 에러 발생</h1><p>{e}</p></body></html>".encode('utf-8'))
 
 if __name__ == "__main__":
-    html_out = generate_html_string()
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
-        f.write(html_out)
-    print("✅ theborn_dashboard.html V23 (뉴스 인텔 데스크) 생성 완료!")
+        f.write(generate_html_string())
+    print("✅ theborn_dashboard.html V24 생성 완료!")
