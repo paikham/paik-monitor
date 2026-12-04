@@ -1,22 +1,21 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V22 (12-Round Fight Night Edition)
+// THEBORN OSINT COMMAND · V23 (News Intelligence Desk + 12R Fight Night)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
-const NEWS_ITEMS = BOOT_DATA.newsItems || [];
+const NEWS_ITEMS = (BOOT_DATA.newsItems || []).map((item, idx) => ({ ...item, _idx: idx }));
 const YT_CHANNELS = BOOT_DATA.ytChannels || [];
 const YT_SEARCH = BOOT_DATA.ytSearch || [];
 const RYD_DATA = BOOT_DATA.rydData || {};
-const DEFAULT_NEWS_KW = BOOT_DATA.defaultNewsKw || { RISK: [], PR: [], SPAM: [] };
+const DEFAULT_NEWS_KW = BOOT_DATA.defaultNewsKw || { RISK: [], SHIELD: [], PR: [], SPAM: [] };
 const DEFAULT_RADAR_KW = BOOT_DATA.defaultRadarKw || { BOOST: [], STOP: [] };
 const RAW_TITLES = BOOT_DATA.rawTitles || [];
 const DC_PAGE2_META = BOOT_DATA.dcPage2Meta || { nos: [], titles: [] };
 
-// 영구 마스터 저장소 키 (기존 V15~V21 천안문 박제·설정 100% 승계)
+// 영구 마스터 저장소 키 (기존 천안문 박제·설정 100% 승계)
 const NEWS_STORAGE_KEY = 'theborn_news_kw_master';
 const RADAR_STORAGE_KEY = 'theborn_radar_kw_master';
 const MANUAL_NEWS_CAT_KEY = 'theborn_manual_news_cat_master';
-const LEARNED_TOKENS_KEY = 'theborn_learned_tokens_master';
 const DC_SNAPSHOT_KEY = 'theborn_dc_snapshot_master';
 const DC_DELETED_LOG_KEY = 'theborn_dc_deleted_log_master';
 const DC_IGNORED_NOS_KEY = 'theborn_dc_ignored_nos_master';
@@ -24,7 +23,10 @@ const LAST_STOCK_PRICE_KEY = 'theborn_last_stock_master';
 const AUTO_REFRESH_STATE_KEY = 'theborn_auto_refresh_master';
 const ACTIVE_VIEW_KEY = 'theborn_v20_active_view';
 
-let currentFilter = 'ALL';
+let activeNewsTopic = 'ALL';
+let activeNewsStance = 'ALL';
+let activeNewsLayout = 'DESK';
+let activeReaderIdx = null;
 let activeKeywordFilter = '';
 let activeForensicCat = 'ALL';
 let currentOverviewYtGroup = 'CRITIC';
@@ -35,6 +37,7 @@ let autoRefreshInterval = null;
 let remainSeconds = 300;
 let dcNewNosSet = new Set();
 let dcUpDiffMap = {};
+const articleReaderCache = {};
 
 function loadStored(key, fallbackObj) {
     try {
@@ -44,26 +47,27 @@ function loadStored(key, fallbackObj) {
     return JSON.parse(JSON.stringify(fallbackObj));
 }
 
-// 신규 키워드 자동 병합
+// V23 뉴스 키워드 사전 마이그레이션 (SHIELD 배열 자동 초기화 + 신규 키워드 병합)
 let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
-['벌금형', '벌금', '사법 제재', '식품위생법', '농지법', '상온 운반', '공갈', '송치'].forEach(k => {
+if (!Array.isArray(userNewsKw.RISK)) userNewsKw.RISK = [...(DEFAULT_NEWS_KW.RISK || [])];
+if (!Array.isArray(userNewsKw.SHIELD)) userNewsKw.SHIELD = [...(DEFAULT_NEWS_KW.SHIELD || [])];
+if (!Array.isArray(userNewsKw.PR)) userNewsKw.PR = [...(DEFAULT_NEWS_KW.PR || [])];
+if (!Array.isArray(userNewsKw.SPAM)) userNewsKw.SPAM = [...(DEFAULT_NEWS_KW.SPAM || [])];
+
+['벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막'].forEach(k => {
     if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k);
 });
-['샌드박스', '크리에이터', '파삭', '양념육', 'CP그룹', '태국', '동남아'].forEach(k => {
+['최훈민', '최훈민의 심연', 'Oh!쎈 이슈', '백종원을 죽이려는 사람들', '백종원 까기', '죽을 죄', '음모론', '피로도'].forEach(k => {
+    if (!userNewsKw.SHIELD.includes(k)) userNewsKw.SHIELD.unshift(k);
+});
+['푸드트럭', '불고기피자', 'K피자', 'TBK 소스', '샌드박스', '미니언즈'].forEach(k => {
     if (!userNewsKw.PR.includes(k)) userNewsKw.PR.unshift(k);
 });
 localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
 
 let userRadarKw = loadStored(RADAR_STORAGE_KEY, DEFAULT_RADAR_KW);
 let manualNewsCats = loadStored(MANUAL_NEWS_CAT_KEY, {});
-let learnedTokens = loadStored(LEARNED_TOKENS_KEY, {});
 let ignoredDeletedNos = new Set(loadStored(DC_IGNORED_NOS_KEY, []));
-
-// 오학습 일반 단어 자동 청소
-['분기', '연속', '억원', '만원', '매출', '적자', '영업손실', '적자폭', '결국', '직접', '해외사업', '사람들', '판매'].forEach(badTk => {
-    if (learnedTokens[badTk]) delete learnedTokens[badTk];
-});
-localStorage.setItem(LEARNED_TOKENS_KEY, JSON.stringify(learnedTokens));
 
 function escHtml(s) {
     return String(s || '')
@@ -211,7 +215,492 @@ function checkLastVisitStock() {
 }
 
 // =============================================================================
-// 🥊 V22 12-ROUND FIGHT NIGHT: RYD 민심 & 화력 배틀 엔진
+// 📰 V23 뉴스 인텔리전스 데스크 (이슈 토픽 5종 × 논조 4종 + 리드문 + 원문 리더)
+// =============================================================================
+const TOPIC_META = {
+    LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사/ },
+    BIZ:    { label: '📉 실적·가맹',      reg: /적자|영업손실|매출|가맹점|가맹|점주|폐업|폐점|순감|해지|주가|시총|실적|반토막|휘청|수렁|상장|공모가|종토방|실적/ },
+    GLOBAL: { label: '🌎 해외·신사업',    reg: /미국|LA|푸드트럭|태국|방콕|동남아|중국|상하이|청두|해외|글로벌|TBK|우녹스|이탈리아|유럽|샌드박스|크리에이터|파삭|MOU|협약|신사업|양념육|진출|수출|K피자|불고기피자/ },
+    MEDIA:  { label: '📺 방송·언론·쉴드', reg: /최훈민|OSEN|Oh!쎈|흑백요리사|안성재|심사위원|유튜브|방송|예능|소유진|김재환|오재나|커뮤니티|백종원\s*까기|음모론|칼럼|피로도|골목식당|장사천재|생중계|라방/ },
+    BRAND:  { label: '🍽️ 브랜드·일반',    reg: /.*/ }
+};
+
+const JS_SHIELD_PATTERNS = [
+    [/최훈민|최훈민의\s*심연|백종원을\s*죽이려는\s*사람들/, '최훈민 쉴드 칼럼'],
+    [/Oh!쎈\s*이슈|백종원\s*죽을\s*죄|커뮤니티\s*놀이\s*된.*까기|백종원\s*까기.*지겹|조직화된\s*음모론/, 'OSEN·음모론 쉴드'],
+    [/오너\s*리스크\s*해소|리스크.*완화|과도한\s*마녀사냥|억지\s*민원.*피해|백종원\s*일냈다|반등\s*열쇠\s*될까/, '오너리스크 물타기'],
+    [/(적자|영업손실|영업적자|손실).*(줄었다|줄였다|줄여|감소|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
+    [/(줄었다|줄였다|줄여|감소|축소|개선).*(적자|영업손실|영업적자|손실)/, '적자 축소 물타기']
+];
+
+const JS_HARD_RISK = [
+    [/벌금형|벌금\s*\d|과징금|과태료|사법\s*제재|식품위생법|농지법\s*위반|생고기\s*상온|상온\s*운반|공갈.*송치|550만원\s*뜯어|소비기한/, '사법제재·벌금·위반'],
+    [/믿었는데|떠나가자|다\s*떠나|등\s*돌린|곡소리|비명|외면|눈물/, '점주 이탈·원성'],
+    [/가맹점\s*\d+곳\s*줄|매출도?\s*동반\s*하락|가맹.*해지|폐업|폐점|문\s*닫|철수|퇴출|순감소|순감|꺾였다|급감|해지.*급증|가맹점\s*이탈|점주\s*이탈|매출\s*위축|가맹사업.*흔들/, '가맹해지·매출 위축'],
+    [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|부진의\s*수렁/, '실적 악화·적자 수렁'],
+    [/유출|침해|해킹|KISA|개인정보|계좌정보|보안\s*논란|수탁사/, '보안·유출 사고'],
+    [/무더기\s*고소|수백명\s*고소|강공\s*택한|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|청구포기|패소|피고소|모욕죄/, '고소 남발·입틀막'],
+    [/배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크']
+];
+
+const JS_STANDARD_PR = [
+    [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K피자.*경쟁력|TBK\s*소스.*알리기|빽보이피자.*푸드트럭/, 'LA 피자·푸드트럭 홍보'],
+    [/샌드박스|크리에이터.*(협업|IP|식품|손잡|힘|앞세워|승부수)|파삭|원맨쇼.*벗어날까|먹거리.*크리에이터/, '샌드박스·크리에이터 홍보'],
+    [/태국.*(마트|양념육|통할까|식탁|공략|판매)|방콕\s*직접|CP그룹|양념육\s*4종|동남아\s*(유통|공략)|소스\s*해외사업/, '태국·동남아 소스 홍보'],
+    [/흑백요리사3?.*(심사위원|녹화\s*완료|우승자|확정|출격)|안성재.*심사위원/, '흑백요리사·방송 홍보'],
+    [/중국.*매장.*확대|상하이|하루\s*1000잔|불티|中\s*진출|영토\s*확장|출점\s*가속|연착륙/, '중국 빽다방 홍보'],
+    [/우녹스|이탈리아\s*오븐|맛\s*표준화|파트너십|맞손|업무협약|MOU|협약|협력|공동\s*개발|데이터화|탑재/, '해외·신사업 홍보'],
+    [/미니언즈|통영\s*굴|통영굴짬뽕|팔도\s*짬뽕|신제품|신메뉴|출시|선보|프로모션|할인|특가|이벤트|나눔점|기부|일일\s*배달|라이더/, '신메뉴·이벤트 홍보']
+];
+
+function getNewsKey(title) {
+    return String(title || '').replace(/\W+/g, '').slice(0, 18);
+}
+
+function detectNewsTopic(title, snippet, press) {
+    const combined = `${title || ''} ${snippet || ''} ${press || ''}`;
+    for (const code of ['LEGAL', 'BIZ', 'GLOBAL', 'MEDIA']) {
+        if (TOPIC_META[code].reg.test(combined)) return code;
+    }
+    return 'BRAND';
+}
+
+function classifyNewsItem(item) {
+    const rawTitle = item.pure_title || item.title || '';
+    const snippet = item.snippet || '';
+    const press = item.press || '';
+    const combined = `${rawTitle} ${snippet} ${press}`;
+    const key = getNewsKey(rawTitle);
+    const topic = detectNewsTopic(rawTitle, snippet, press);
+
+    // 1) 개별 기사 수동 판정 최우선
+    const manualCat = manualNewsCats[key];
+    if (manualCat) {
+        const mLabels = {
+            RISK: '🚨 수동: 리스크',
+            SHIELD: '🎭 수동: 쉴드감시',
+            PR: '🎺 수동: 언플',
+            GEN: '📰 수동: 중립'
+        };
+        return { cat: manualCat, label: mLabels[manualCat] || '📰 수동', isManual: true, key, topic };
+    }
+
+    // 2) 쉴드·물타기 감시 라인 최우선 판독 (최훈민, OSEN, 음모론, 적자 축소 물타기 등)
+    for (const [reg, reason] of JS_SHIELD_PATTERNS) {
+        if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
+    }
+    const sk = userNewsKw.SHIELD.find(w => combined.includes(w));
+    if (sk) return { cat: 'SHIELD', label: `🎭 쉴드감시 (${sk})`, isManual: false, key, topic };
+
+    // 3) 강력 리스크 패턴 (제목 우선, 이후 리드문)
+    for (const [reg, reason] of JS_HARD_RISK) {
+        if (reg.test(rawTitle)) return { cat: 'RISK', label: `🚨 리스크 (${reason})`, isManual: false, key, topic };
+    }
+
+    // 4) 표준 보도자료·언플 패턴 (제목 우선)
+    for (const [reg, reason] of JS_STANDARD_PR) {
+        if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 언플 (${reason})`, isManual: false, key, topic };
+    }
+
+    // 5) 리드문 포함 2차 정밀 판독
+    for (const [reg, reason] of JS_HARD_RISK) {
+        if (reg.test(snippet)) return { cat: 'RISK', label: `🚨 리스크·본문 (${reason})`, isManual: false, key, topic };
+    }
+    for (const [reg, reason] of JS_STANDARD_PR) {
+        if (reg.test(snippet)) return { cat: 'PR', label: `🎺 언플·본문 (${reason})`, isManual: false, key, topic };
+    }
+
+    // 6) 사용자 키워드 사전 매칭
+    const safeTitle = rawTitle.replace(/이탈리아/g, '이태리');
+    const rkTitle = userNewsKw.RISK.find(w => safeTitle.includes(w));
+    if (rkTitle) return { cat: 'RISK', label: `🚨 리스크 (${rkTitle})`, isManual: false, key, topic };
+    const pkTitle = userNewsKw.PR.find(w => safeTitle.includes(w));
+    if (pkTitle) return { cat: 'PR', label: `🎺 언플 (${pkTitle})`, isManual: false, key, topic };
+
+    const safeSnip = snippet.replace(/이탈리아/g, '이태리');
+    const rkSnip = userNewsKw.RISK.find(w => safeSnip.includes(w));
+    if (rkSnip) return { cat: 'RISK', label: `🚨 리스크·요약 (${rkSnip})`, isManual: false, key, topic };
+    const pkSnip = userNewsKw.PR.find(w => safeSnip.includes(w));
+    if (pkSnip) return { cat: 'PR', label: `🎺 언플·요약 (${pkSnip})`, isManual: false, key, topic };
+
+    return { cat: 'GEN', label: '📰 중립·단신', isManual: false, key, topic };
+}
+
+function buildNewsRowHtml(item, res, compact = false) {
+    const badgeMap = { RISK: 'b-risk', SHIELD: 'b-purple', PR: 'b-pr', GEN: 'b-gen' };
+    const cardMap = { RISK: 'news-card-risk', SHIELD: 'news-card-shield', PR: 'news-card-pr', GEN: 'news-card-gen' };
+    const bCls = badgeMap[res.cat] || 'b-gen';
+    const cCls = cardMap[res.cat] || 'news-card-gen';
+    const isReading = (activeReaderIdx === item._idx) ? 'reading-active' : '';
+    const safeKey = escJsAttr(res.key);
+    const topicLabel = TOPIC_META[res.topic] ? TOPIC_META[res.topic].label : '🍽️ 일반';
+
+    const resetBtn = res.isManual
+        ? `<button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="restoreAutoNewsCat('${safeKey}')">↺</button>`
+        : '';
+    const snipHtml = item.snippet
+        ? `<div class="news-snippet">${escHtml(item.snippet)}</div>`
+        : '';
+
+    return `
+    <li class="feed-row ${cCls} ${isReading}" id="news-row-${item._idx}">
+        <div class="meta-row">
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                <span class="badge b-topic">${topicLabel}</span>
+                <span class="badge ${bCls}" style="cursor:pointer;" title="클릭하여 이 기사의 논조 수동 변경 [리스크➔쉴드➔언플➔중립➔복구]" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}')">${escHtml(res.label)}</span>
+                ${resetBtn}
+            </div>
+            <div style="display:flex; align-items:center; gap:6px;">
+                <span><b>${escHtml(item.press)}</b> · ${escHtml(item.date)}</span>
+                <button class="btn btn-cyan" style="padding:2px 7px; font-size:0.72em;" onclick="openArticleReader(${item._idx})">📖 ${compact ? '본문' : '본문 훑기'}</button>
+            </div>
+        </div>
+        <a class="row-title" href="${escHtml(item.link)}" target="_blank">${escHtml(item.title)}</a>
+        ${snipHtml}
+    </li>`;
+}
+
+function renderAllNewsViews() {
+    const qLow = activeKeywordFilter.toLowerCase();
+    const baseList = [];
+    const counts = { ALL: 0, RISK: 0, SHIELD: 0, PR: 0, GEN: 0 };
+    const topicCounts = { ALL: 0, LEGAL: 0, BIZ: 0, GLOBAL: 0, MEDIA: 0, BRAND: 0 };
+
+    NEWS_ITEMS.forEach(item => {
+        const raw = item.pure_title || item.title || '';
+        const snip = item.snippet || '';
+        const press = item.press || '';
+        if (userNewsKw.SPAM.some(sp => raw.includes(sp))) return;
+        if (qLow && !raw.toLowerCase().includes(qLow) && !snip.toLowerCase().includes(qLow) && !press.toLowerCase().includes(qLow)) return;
+
+        const res = classifyNewsItem(item);
+        counts.ALL++;
+        counts[res.cat]++;
+        topicCounts.ALL++;
+        topicCounts[res.topic]++;
+        baseList.push({ item, res });
+    });
+
+    // 논조 비율 미터 (RISK vs SHIELD vs PR)
+    const activeTotal = (counts.RISK + counts.SHIELD + counts.PR) || 1;
+    const riskPct = counts.ALL ? Math.round((counts.RISK / activeTotal) * 100) : 0;
+    const shieldPct = counts.ALL ? Math.round((counts.SHIELD / activeTotal) * 100) : 0;
+    const prPct = counts.ALL ? Math.max(0, 100 - riskPct - shieldPct) : 0;
+
+    document.getElementById('navNewsCount').textContent = counts.ALL;
+    document.getElementById('kpiNewsTotal').textContent = `${counts.ALL}건 (쉴드 ${counts.SHIELD})`;
+    document.getElementById('kpiRiskPct').innerHTML =
+        `<span style="color:var(--red)">${riskPct}%</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--amber)">${shieldPct + prPct}%</span>`;
+    document.getElementById('kpiRiskBar').style.width = riskPct + '%';
+    document.getElementById('kpiShieldBar').style.width = shieldPct + '%';
+    document.getElementById('kpiPrBar').style.width = prPct + '%';
+
+    document.getElementById('newsRiskBar').style.width = riskPct + '%';
+    document.getElementById('newsShieldBar').style.width = shieldPct + '%';
+    document.getElementById('newsPrBar').style.width = prPct + '%';
+    document.getElementById('ratioRiskText').textContent = `🚨 팩트·리스크 ${riskPct}% (${counts.RISK}건)`;
+    document.getElementById('ratioShieldText').textContent = `🎭 쉴드·물타기 ${shieldPct}% (${counts.SHIELD}건)`;
+    document.getElementById('ratioPrText').textContent = `🎺 홍보·언플 ${prPct}% (${counts.PR}건)`;
+    document.getElementById('ratioGenText').textContent = `📰 중립·단신 ${counts.GEN}건`;
+
+    // 필터 탭 카운트 실시간 반영
+    const topicLabels = {
+        ALL: `전체 토픽 (${topicCounts.ALL})`,
+        LEGAL: `⚖️ 사법·고소 (${topicCounts.LEGAL})`,
+        BIZ: `📉 실적·가맹 (${topicCounts.BIZ})`,
+        GLOBAL: `🌎 해외·신사업 (${topicCounts.GLOBAL})`,
+        MEDIA: `📺 방송·쉴드 (${topicCounts.MEDIA})`,
+        BRAND: `🍽️ 일반 (${topicCounts.BRAND})`
+    };
+    document.querySelectorAll('#newsTopicTabs .tab-pill').forEach(btn => {
+        const t = btn.getAttribute('data-topic');
+        if (topicLabels[t]) btn.textContent = topicLabels[t];
+    });
+
+    const stanceLabels = {
+        ALL: `모든 논조 (${counts.ALL})`,
+        RISK: `🚨 리스크 (${counts.RISK})`,
+        SHIELD: `🎭 쉴드 (${counts.SHIELD})`,
+        PR: `🎺 언플 (${counts.PR})`,
+        GEN: `📰 중립 (${counts.GEN})`
+    };
+    document.querySelectorAll('#newsStanceTabs .tab-pill').forEach(btn => {
+        const s = btn.getAttribute('data-stance');
+        if (stanceLabels[s]) btn.textContent = stanceLabels[s];
+    });
+
+    // 통합 상황실 최신 뉴스
+    document.getElementById('overviewNewsList').innerHTML =
+        baseList.slice(0, 14).map(x => buildNewsRowHtml(x.item, x.res, true)).join('') ||
+        "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
+
+    // 토픽 + 논조 이중 필터 적용 (데스크 피드용)
+    const deskFiltered = baseList.filter(x => {
+        if (activeNewsTopic !== 'ALL' && x.res.topic !== activeNewsTopic) return false;
+        if (activeNewsStance !== 'ALL' && x.res.cat !== activeNewsStance) return false;
+        return true;
+    });
+    document.getElementById('deskCountBadge').textContent = `${deskFiltered.length}건`;
+    document.getElementById('newsDeskList').innerHTML =
+        deskFiltered.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
+        "<li class='feed-row' style='color:var(--muted);'>해당 조건에 맞는 기사가 없습니다.</li>";
+
+    // 양면 대결 보드용 (토픽 필터는 유지)
+    const topicOnly = baseList.filter(x => activeNewsTopic === 'ALL' || x.res.topic === activeNewsTopic);
+    const riskRows = topicOnly.filter(x => x.res.cat === 'RISK');
+    const incGen = document.getElementById('chkIncludeGenInRight').checked;
+    const rightRows = topicOnly.filter(x => x.res.cat === 'SHIELD' || x.res.cat === 'PR' || (incGen && x.res.cat === 'GEN'));
+    rightRows.sort((a, b) => (b.res.cat === 'SHIELD' ? 1 : 0) - (a.res.cat === 'SHIELD' ? 1 : 0));
+
+    document.getElementById('splitRiskBadge').textContent = `${riskRows.length}건`;
+    document.getElementById('splitPrBadge').textContent = `${rightRows.length}건`;
+    document.getElementById('newsColRisk').innerHTML =
+        riskRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
+        "<li class='feed-row' style='color:var(--muted);'>해당 리스크 기사 없음</li>";
+    document.getElementById('newsColPr').innerHTML =
+        rightRows.map(x => buildNewsRowHtml(x.item, x.res, false)).join('') ||
+        "<li class='feed-row' style='color:var(--muted);'>해당 쉴드·언플 기사 없음</li>";
+}
+
+function setNewsLayout(mode) {
+    activeNewsLayout = mode;
+    document.getElementById('newsDeskBoard').style.display = (mode === 'DESK') ? 'grid' : 'none';
+    document.getElementById('newsSplitBoard').style.display = (mode === 'SPLIT') ? 'grid' : 'none';
+    document.getElementById('btnNewsModeDesk').classList.toggle('active', mode === 'DESK');
+    document.getElementById('btnNewsModeSplit').classList.toggle('active', mode === 'SPLIT');
+}
+
+function setNewsTopic(topic, btn) {
+    activeNewsTopic = topic;
+    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderAllNewsViews();
+}
+
+function setNewsStance(stance, btn) {
+    activeNewsStance = stance;
+    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderAllNewsViews();
+}
+
+// 📖 원클릭 본문 리더 (Reader Mode) & 본문 논조 하이라이터
+function highlightArticleParagraph(text, analysis) {
+    const safe = escHtml(text);
+    const terms = [];
+    (analysis.shield_hits || []).forEach(k => terms.push({ k, cls: 'hl-shield' }));
+    (analysis.risk_hits || []).forEach(k => terms.push({ k, cls: 'hl-risk' }));
+    (analysis.pr_hits || []).forEach(k => terms.push({ k, cls: 'hl-pr' }));
+    if (!terms.length) return safe;
+
+    const uniqueMap = new Map();
+    terms.forEach(t => { if (t.k && !uniqueMap.has(t.k)) uniqueMap.set(t.k, t.cls); });
+    const sortedKeys = Array.from(uniqueMap.keys()).sort((a, b) => b.length - a.length);
+    const pattern = new RegExp(sortedKeys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+    return safe.replace(pattern, (m) => `<span class="${uniqueMap.get(m)}">${m}</span>`);
+}
+
+function renderReaderPanel(item, data) {
+    const res = classifyNewsItem(item);
+    const safeKey = escJsAttr(res.key);
+    const box = document.getElementById('readerContentBox');
+    document.getElementById('readerEmptyState').style.display = 'none';
+    box.style.display = 'block';
+
+    if (!data || !data.ok) {
+        const errMsg = (data && data.error) ? data.error : '본문을 불러오지 못했습니다.';
+        box.innerHTML = `
+            <div class="reader-meta-bar">
+                <span><b>${escHtml(item.press)}</b> · ${escHtml(item.date)}</span>
+                <a class="btn btn-cyan" href="${escHtml(item.link)}" target="_blank">원문 직접 열기 ↗</a>
+            </div>
+            <div class="reader-headline">${escHtml(item.title)}</div>
+            ${item.snippet ? `<div style="font-size:0.86em; color:var(--sub); line-height:1.6; margin:10px 0; padding:10px; background:#0a0d14; border-radius:8px;">${escHtml(item.snippet)}</div>` : ''}
+            <div style="color:var(--amber); font-size:0.82em; padding:12px; background:var(--amber-dim); border-radius:8px; margin-top:8px;">
+                ⚠️ ${escHtml(errMsg)}
+            </div>`;
+        return;
+    }
+
+    const ana = data.analysis || { risk_hits: [], shield_hits: [], pr_hits: [] };
+    const mkBadges = (arr, cls, emptyTxt) => arr.length
+        ? arr.map(k => `<span class="badge ${cls}">${escHtml(k)}</span>`).join('')
+        : `<span style="color:var(--muted);">${emptyTxt}</span>`;
+
+    const parasHtml = (data.paragraphs || []).map(p => `<p>${highlightArticleParagraph(p, ana)}</p>`).join('');
+    const repTag = data.reporter ? `<span class="pill-muted">✍️ ${escHtml(data.reporter)}</span>` : '';
+
+    box.innerHTML = `
+        <div class="reader-meta-bar">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="badge b-topic">${TOPIC_META[res.topic].label}</span>
+                <b>${escHtml(item.press)}</b>
+                ${repTag}
+                <span style="color:var(--muted);">${escHtml(item.date)}</span>
+            </div>
+            <div style="display:flex; gap:5px;">
+                <a class="btn btn-cyan" style="padding:3px 8px; font-size:0.75em;" href="${escHtml(data.resolved_url || item.link)}" target="_blank">원문 ↗</a>
+                <button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="closeArticleReader()">✕</button>
+            </div>
+        </div>
+        <div class="reader-headline">${escHtml(data.title || item.title)}</div>
+
+        <div class="reader-scan-box">
+            <div style="font-weight:700; color:#fff; margin-bottom:2px;">🔍 본문 논조 키워드 스캔 결과</div>
+            <div class="reader-hit-row"><span style="color:var(--red); font-weight:700; min-width:58px;">🚨 리스크</span>${mkBadges(ana.risk_hits, 'b-risk', '검출 없음')}</div>
+            <div class="reader-hit-row"><span style="color:var(--purple); font-weight:700; min-width:58px;">🎭 쉴드</span>${mkBadges(ana.shield_hits, 'b-purple', '검출 없음')}</div>
+            <div class="reader-hit-row"><span style="color:var(--amber); font-weight:700; min-width:58px;">🎺 홍보</span>${mkBadges(ana.pr_hits, 'b-pr', '검출 없음')}</div>
+        </div>
+
+        <div class="reader-body">${parasHtml}</div>
+
+        <div class="reader-verdict-bar">
+            <span style="font-size:0.76em; color:var(--muted); font-weight:700;">본문 확인 후 이 기사 판정 확정:</span>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                <button class="btn btn-red" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'RISK', ${item._idx})">🚨 리스크</button>
+                <button class="btn btn-purple" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'SHIELD', ${item._idx})">🎭 쉴드</button>
+                <button class="btn btn-gold" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'PR', ${item._idx})">🎺 언플</button>
+                <button class="btn" style="padding:3px 8px; font-size:0.74em;" onclick="setManualNewsCat('${safeKey}', 'GEN', ${item._idx})">📰 중립</button>
+                <button class="btn btn-cyan" style="padding:3px 8px; font-size:0.74em;" onclick="restoreAutoNewsCat('${safeKey}', ${item._idx})">↺ 자동</button>
+            </div>
+        </div>
+    `;
+}
+
+async function openArticleReader(idx) {
+    const item = NEWS_ITEMS[idx];
+    if (!item) return;
+
+    // 통합 상황실이나 양면 대결 모드에서 눌렀다면 자동으로 뉴스 데스크로 이동
+    switchView('news');
+    if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
+
+    activeReaderIdx = idx;
+    renderAllNewsViews();
+
+    const pane = document.getElementById('newsReaderPane');
+    const box = document.getElementById('readerContentBox');
+    document.getElementById('readerEmptyState').style.display = 'none';
+    box.style.display = 'block';
+
+    if (articleReaderCache[idx]) {
+        renderReaderPanel(item, articleReaderCache[idx]);
+        pane.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+    }
+
+    if (window.location.protocol === 'file:') {
+        renderReaderPanel(item, {
+            ok: false,
+            error: '로컬 HTML 파일(file://)에서는 본문 서버 API를 호출할 수 없습니다. Vercel 배포 주소에서 사용하거나 [원문 직접 열기 ↗]를 눌러주세요.'
+        });
+        return;
+    }
+
+    box.innerHTML = `
+        <div class="reader-empty" style="padding:56px 16px;">
+            <div style="font-size:1.8em; margin-bottom:10px;">⏳</div>
+            <div style="font-weight:700; color:var(--cyan);">원문 텍스트 추출 및 논조 스캔 중...</div>
+            <div style="font-size:0.78em; color:var(--muted); margin-top:6px;">${escHtml(item.press)} · ${escHtml(item.title)}</div>
+        </div>`;
+    pane.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    try {
+        const readTarget = item.read_url || item.link;
+        const apiUrl = `${window.location.pathname}?action=read&url=${encodeURIComponent(readTarget)}&title=${encodeURIComponent(item.pure_title || item.title)}`;
+        const res = await fetch(apiUrl);
+        const data = await res.json();
+        articleReaderCache[idx] = data;
+        if (activeReaderIdx === idx) renderReaderPanel(item, data);
+    } catch (e) {
+        renderReaderPanel(item, { ok: false, error: '본문 요청 중 네트워크 오류가 발생했습니다.' });
+    }
+}
+
+function closeArticleReader() {
+    activeReaderIdx = null;
+    document.getElementById('readerContentBox').style.display = 'none';
+    document.getElementById('readerEmptyState').style.display = 'flex';
+    renderAllNewsViews();
+}
+
+function setManualNewsCat(key, cat, refreshIdx = null) {
+    manualNewsCats[key] = cat;
+    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
+    renderAllNewsViews();
+    if (refreshIdx !== null && articleReaderCache[refreshIdx]) {
+        renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache[refreshIdx]);
+    }
+}
+
+function cycleNewsManualCat(key, curCat) {
+    const order = ['RISK', 'SHIELD', 'PR', 'GEN'];
+    const curManual = manualNewsCats[key];
+    if (!curManual) {
+        manualNewsCats[key] = order[(order.indexOf(curCat) + 1) % order.length];
+    } else {
+        const nextIdx = order.indexOf(curManual) + 1;
+        if (nextIdx >= order.length) delete manualNewsCats[key];
+        else manualNewsCats[key] = order[nextIdx];
+    }
+    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
+    renderAllNewsViews();
+}
+
+function restoreAutoNewsCat(key, refreshIdx = null) {
+    delete manualNewsCats[key];
+    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
+    renderAllNewsViews();
+    if (refreshIdx !== null && articleReaderCache[refreshIdx]) {
+        renderReaderPanel(NEWS_ITEMS[refreshIdx], articleReaderCache[refreshIdx]);
+    }
+}
+
+function renderNewsTags() {
+    const renderGrp = (type, elId, cls) => {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.innerHTML = (userNewsKw[type] || []).map((kw, idx) =>
+            `<span class="kw-edit-tag ${cls}" onclick="removeNewsKw('${type}', ${idx})">${escHtml(kw)} ×</span>`
+        ).join('');
+    };
+    renderGrp('RISK', 'tagsRisk', 'b-risk');
+    renderGrp('SHIELD', 'tagsShield', 'b-purple');
+    renderGrp('PR', 'tagsPr', 'b-pr');
+    renderGrp('SPAM', 'tagsSpam', 'b-gen');
+}
+
+function addNewsKw(type) {
+    const idMap = { RISK: 'inputRiskKw', SHIELD: 'inputShieldKw', PR: 'inputPrKw', SPAM: 'inputSpamKw' };
+    const input = document.getElementById(idMap[type]);
+    if (!input) return;
+    input.value.trim().split(',').map(s => s.trim()).filter(Boolean).forEach(w => {
+        if (!userNewsKw[type].includes(w)) userNewsKw[type].unshift(w);
+    });
+    input.value = '';
+    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
+    renderNewsTags();
+    renderAllNewsViews();
+}
+
+function removeNewsKw(type, idx) {
+    userNewsKw[type].splice(idx, 1);
+    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
+    renderNewsTags();
+    renderAllNewsViews();
+}
+
+function resetNewsDefault() {
+    localStorage.removeItem(NEWS_STORAGE_KEY);
+    localStorage.removeItem(MANUAL_NEWS_CAT_KEY);
+    manualNewsCats = {};
+    userNewsKw = JSON.parse(JSON.stringify(DEFAULT_NEWS_KW));
+    renderNewsTags();
+    renderAllNewsViews();
+}
+
+// =============================================================================
+// 🥊 V22/V23 12-ROUND FIGHT NIGHT: RYD 민심 & 화력 배틀 엔진
 // =============================================================================
 function isOznBaekVideo(v) {
     return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점|예산|흑백|국감|점주|가맹|프랜차이즈|골목|빽햄|원산지|위생|농지|신공|종토방|펨코/.test(v.title || '');
@@ -278,18 +767,15 @@ function renderBattleScoreboard() {
         const rawTot = rawL + rawD;
         const approvalPct = rawTot > 0 ? (rawL / rawTot) * 100 : null;
         const likesPer10k = totalViews > 0 ? (rawL / (totalViews / 10000)) : 0;
-        const dislikesPer10k = totalViews > 0 ? (rawD / (totalViews / 10000)) : 0;
         return {
             count: vids.length, totalViews, avgViews, rawL, rawD, rawTot,
-            approvalPct, likesPer10k, dislikesPer10k, rydOkCnt,
-            aceVid, aceViews: Math.max(0, aceViews)
+            approvalPct, likesPer10k, rydOkCnt, aceVid, aceViews: Math.max(0, aceViews)
         };
     };
 
     const O = agg(oznVids);
     const P = agg(paikVids);
 
-    // RYD 상태 배지
     const totalOk = O.rydOkCnt + P.rydOkCnt;
     const totalExpected = O.count + P.count;
     const statusBadge = document.getElementById('rydStatusBadge');
@@ -301,7 +787,6 @@ function renderBattleScoreboard() {
         statusBadge.textContent = `⏳ RYD 보충 중 (${totalOk}/${totalExpected})`;
     }
 
-    // 파이터 HP HUD
     const oAppNum = O.approvalPct !== null ? O.approvalPct : 0;
     const pAppNum = P.approvalPct !== null ? P.approvalPct : 0;
     const oAppStr = O.approvalPct !== null ? oAppNum.toFixed(1) + '%' : '-';
@@ -318,7 +803,6 @@ function renderBattleScoreboard() {
         `<span>비교 <b>${P.count}편</b> · 평균 <b>${fmtNumKo(P.avgViews)}</b></span>` +
         `<span>표본 👍<b>${P.rawL.toLocaleString()}</b> / 👎<b>${P.rawD.toLocaleString()}</b></span>`;
 
-    // 5라운드 항목별 채점
     let oScore = 0, pScore = 0;
     const judge = (oWin, pWin) => {
         if (oWin) { oScore++; return ['🟢 오재나 WIN', 'rw-ozn']; }
@@ -326,33 +810,28 @@ function renderBattleScoreboard() {
         return ['🟡 무승부', 'rw-draw'];
     };
 
-    // R1: 편당 평균 조회수
     const [r1Lbl, r1Cls] = judge(O.avgViews > P.avgViews, P.avgViews > O.avgViews);
     const r1Share = Math.round((O.avgViews / ((O.avgViews + P.avgViews) || 1)) * 100);
     const r1Gap = (O.avgViews && P.avgViews)
         ? (O.avgViews >= P.avgViews ? `오재나 ${(O.avgViews / P.avgViews).toFixed(1)}배 우세` : `백종원 ${(P.avgViews / O.avgViews).toFixed(1)}배 (스폰서)`)
         : '-';
 
-    // R2: RYD 표본 긍정률
     const [r2Lbl, r2Cls] = judge(oAppNum > pAppNum, pAppNum > oAppNum);
     const r2Share = Math.round((oAppNum / ((oAppNum + pAppNum) || 1)) * 100);
     const r2Gap = (oAppNum && pAppNum) ? `${Math.abs(oAppNum - pAppNum).toFixed(1)}%p 격차` : '-';
 
-    // R3: 화력 순도 (1만뷰당 👍 표본 밀도)
     const [r3Lbl, r3Cls] = judge(O.likesPer10k > P.likesPer10k, P.likesPer10k > O.likesPer10k);
     const r3Share = Math.round((O.likesPer10k / ((O.likesPer10k + P.likesPer10k) || 1)) * 100);
     const r3Ratio = (P.likesPer10k > 0 && O.likesPer10k > 0)
         ? `오재나 순도 ${(O.likesPer10k / P.likesPer10k).toFixed(1)}배`
         : '광고 뻥튀기 판독';
 
-    // R4: 👎 싫어요 피격전 (적을수록 승리)
     const [r4Lbl, r4Cls] = judge(O.rawD < P.rawD, P.rawD < O.rawD);
     const r4Share = Math.round((O.rawD / ((O.rawD + P.rawD) || 1)) * 100);
     const r4Ratio = (O.rawD > 0 && P.rawD > 0)
         ? `백종원 피격 ${(P.rawD / O.rawD).toFixed(1)}배`
         : '피격 집계';
 
-    // R5: 최다 조회수 에이스 1:1 매치
     const [r5Lbl, r5Cls] = judge(O.aceViews > P.aceViews, P.aceViews > O.aceViews);
     const r5Share = Math.round((O.aceViews / ((O.aceViews + P.aceViews) || 1)) * 100);
     const oAceTitle = O.aceVid ? O.aceVid.title.slice(0, 14) + '..' : '-';
@@ -364,19 +843,10 @@ function renderBattleScoreboard() {
     document.getElementById('kpiBattleScoreTag').textContent = `스코어 ${oScore}:${pScore} ↗`;
 
     const verdictEl = document.getElementById('battleVerdictChip');
-    if (oScore >= 4) {
-        verdictEl.className = 'verdict-chip b-green';
-        verdictEl.textContent = '🏆 오재나 압도적 KO';
-    } else if (oScore > pScore) {
-        verdictEl.className = 'verdict-chip b-green';
-        verdictEl.textContent = '🥊 오재나 판정 우세';
-    } else if (pScore > oScore) {
-        verdictEl.className = 'verdict-chip b-risk';
-        verdictEl.textContent = '💸 백종원 스폰서 우세';
-    } else {
-        verdictEl.className = 'verdict-chip b-pr';
-        verdictEl.textContent = '🔥 팽팽한 접전';
-    }
+    if (oScore >= 4) { verdictEl.className = 'verdict-chip b-green'; verdictEl.textContent = '🏆 오재나 압도적 KO'; }
+    else if (oScore > pScore) { verdictEl.className = 'verdict-chip b-green'; verdictEl.textContent = '🥊 오재나 판정 우세'; }
+    else if (pScore > oScore) { verdictEl.className = 'verdict-chip b-risk'; verdictEl.textContent = '💸 백종원 스폰서 우세'; }
+    else { verdictEl.className = 'verdict-chip b-pr'; verdictEl.textContent = '🔥 팽팽한 접전'; }
 
     document.getElementById('roundsGrid').innerHTML = `
         <div class="round-card">
@@ -385,28 +855,24 @@ function renderBattleScoreboard() {
             <div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r1Share}%; background:var(--green);"></div><div style="width:${100 - r1Share}%; background:var(--red);"></div></div>
             <div class="round-foot"><span>총 ${fmtNumKo(O.totalViews)}</span><span>${r1Gap}</span></div>
         </div>
-
         <div class="round-card">
             <div class="round-head"><span>R2. RYD 민심 긍정률</span><span class="round-win-pill ${r2Cls}">${r2Lbl}</span></div>
             <div class="round-vals"><span style="color:var(--green);">${oAppStr}</span><span style="color:var(--red);">${pAppStr}</span></div>
             <div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r2Share}%; background:var(--green);"></div><div style="width:${100 - r2Share}%; background:var(--red);"></div></div>
             <div class="round-foot"><span>${r2Gap}</span><span>표본 ${(O.rawTot + P.rawTot).toLocaleString()}명</span></div>
         </div>
-
         <div class="round-card">
             <div class="round-head"><span>R3. 화력 순도 (1만뷰당 👍)</span><span class="round-win-pill ${r3Cls}">${r3Lbl}</span></div>
             <div class="round-vals"><span style="color:var(--green);">${O.likesPer10k.toFixed(1)}표</span><span style="color:var(--red);">${P.likesPer10k.toFixed(1)}표</span></div>
             <div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r3Share}%; background:var(--green);"></div><div style="width:${100 - r3Share}%; background:var(--red);"></div></div>
             <div class="round-foot"><span>${r3Ratio}</span><span>광고 뻥튀기 판독</span></div>
         </div>
-
         <div class="round-card">
             <div class="round-head"><span>R4. 👎 싫어요 피격전</span><span class="round-win-pill ${r4Cls}">${r4Lbl}</span></div>
             <div class="round-vals"><span style="color:var(--green);">👎 ${O.rawD.toLocaleString()}</span><span style="color:var(--red);">👎 ${P.rawD.toLocaleString()}</span></div>
             <div class="tug-bar"><span class="tug-mid-mark"></span><div style="width:${r4Share}%; background:var(--green);"></div><div style="width:${100 - r4Share}%; background:var(--red);"></div></div>
             <div class="round-foot"><span>적을수록 승리</span><span>${r4Ratio}</span></div>
         </div>
-
         <div class="round-card">
             <div class="round-head"><span>R5. 에이스 1:1 매치</span><span class="round-win-pill ${r5Cls}">${r5Lbl}</span></div>
             <div class="round-vals"><span style="color:var(--green);">${fmtNumKo(O.aceViews)}</span><span style="color:var(--red);">${fmtNumKo(P.aceViews)}</span></div>
@@ -414,12 +880,10 @@ function renderBattleScoreboard() {
             <div class="round-foot" title="오재나: ${escHtml(O.aceVid ? O.aceVid.title : '')} vs 백종원: ${escHtml(P.aceVid ? P.aceVid.title : '')}">
                 <span>${escHtml(oAceTitle)}</span><span>${escHtml(pAceTitle)}</span>
             </div>
-        </div>
-    `;
+        </div>`;
 
     renderMomentumChart(oznVids, paikVids);
 
-    // 통합 상황실 KPI 동기화
     document.getElementById('kpiRydMain').innerHTML =
         `<span style="color:var(--green)">${oAppStr}</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--red)">${pAppStr}</span>`;
     document.getElementById('kpiRydSub').textContent = `👎${O.rawD.toLocaleString()} vs 👎${P.rawD.toLocaleString()} (${O.count} vs ${P.count}편)`;
@@ -427,38 +891,25 @@ function renderBattleScoreboard() {
 }
 
 function renderMomentumChart(oznVids, paikVids) {
-    const maxViews = Math.max(
-        1,
-        ...oznVids.map(v => getVideoViewsNum(v)),
-        ...paikVids.map(v => getVideoViewsNum(v))
-    );
+    const maxViews = Math.max(1, ...oznVids.map(v => getVideoViewsNum(v)), ...paikVids.map(v => getVideoViewsNum(v)));
 
     const buildSide = (vids, label, colorVar, isGreen) => {
         const barsHtml = vids.map((v, idx) => {
             const vw = getVideoViewsNum(v);
             const s = calcVideoRydSummary(v.vid);
             const rydPct = (s && s.pct !== null) ? s.pct : null;
-            let hPct = 10;
-            let topVal = '-';
-            let barColor = isGreen
-                ? 'linear-gradient(180deg, #34d399, #059669)'
-                : 'linear-gradient(180deg, #ff6b81, #be123c)';
+            let hPct = 10, topVal = '-';
+            let barColor = isGreen ? 'linear-gradient(180deg, #34d399, #059669)' : 'linear-gradient(180deg, #ff6b81, #be123c)';
 
             if (chartMetric === 'VIEWS') {
                 hPct = Math.max(6, Math.round((vw / maxViews) * 100));
                 topVal = fmtNumKo(vw);
+            } else if (rydPct !== null) {
+                hPct = Math.max(6, Math.round(rydPct));
+                topVal = Math.round(rydPct) + '%';
+                barColor = rydPct >= 70 ? 'linear-gradient(180deg, #34d399, #059669)' : (rydPct >= 40 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)');
             } else {
-                if (rydPct !== null) {
-                    hPct = Math.max(6, Math.round(rydPct));
-                    topVal = Math.round(rydPct) + '%';
-                    barColor = rydPct >= 70
-                        ? 'linear-gradient(180deg, #34d399, #059669)'
-                        : (rydPct >= 40 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)');
-                } else {
-                    hPct = 8;
-                    topVal = '…';
-                    barColor = '#334155';
-                }
+                hPct = 8; topVal = '…'; barColor = '#334155';
             }
 
             const rydTip = s ? ` | 긍정 ${rydPct !== null ? rydPct.toFixed(1) + '%' : '-'} (👍${s.rawL}/👎${s.rawD})` : '';
@@ -503,14 +954,9 @@ function setChartMetric(metric) {
 
 function buildRydMicroBarHtml(vid, showPlaceholder) {
     const s = calcVideoRydSummary(vid);
-    if (!s) {
-        return showPlaceholder
-            ? `<div class="ryd-box" style="color:var(--muted);">⏳ RYD 표본 수집 대기 중...</div>`
-            : '';
-    }
-    if (s.pct === null) {
-        return `<div class="ryd-box" style="color:var(--muted);">⚪ RYD 표본 없음 (신규 업로드 직후)</div>`;
-    }
+    if (!s) return showPlaceholder ? `<div class="ryd-box" style="color:var(--muted);">⏳ RYD 표본 수집 대기 중...</div>` : '';
+    if (s.pct === null) return `<div class="ryd-box" style="color:var(--muted);">⚪ RYD 표본 없음 (신규 업로드 직후)</div>`;
+
     const pctStr = s.pct.toFixed(1);
     const disPct = (100 - s.pct).toFixed(1);
     const pctColor = s.pct >= 75 ? 'var(--green)' : (s.pct >= 45 ? 'var(--amber)' : 'var(--red)');
@@ -624,7 +1070,6 @@ function switchYtArenaMode(mode, btn) {
     document.getElementById('ytSearchContainer').style.display = (mode === 'SEARCH') ? 'block' : 'none';
 }
 
-// 브라우저측 RYD 4편씩 청크 보충 조회 (API 429 제한 회피 + 실시간 반영)
 async function refreshRydFromBrowser(forceAll = false) {
     const targetVids = [];
     const seen = new Set();
@@ -676,294 +1121,12 @@ async function refreshRydFromBrowser(forceAll = false) {
 }
 
 // =============================================================================
-// 📰 뉴스 분류 + 양면 대결 보드
-// =============================================================================
-const JOSA_REGEX = /(에서부터|으로부터|에서|으로|이랑|하고|부터|까지|마저|조차|에게|한테|처럼|보다|라고|이라|다는|라는|은|는|이|가|을|를|의|에|로|과|와|도|만|한|할|함|임)$/;
-const PRED_REGEX = /(없어|없어도|없어서|있어|있어도|있어서|같아|같아서|있다|없다|같다|되다|하다|이다|봤다|왔다|갔다|했다|됐다|난다|준다|본다|한다|된다|하면|되면|오면|가면|보면|치면|쓰면|알면|나면|주면|받으면|먹으면|겠냐|겠노|겠네|하노|하냐|하나|할까|볼까|하자|해라|마라|거임|건가|인듯|인가|구만|구나|던데|는데|길래|잖아|더라|봐유|애유|네유|햇네|했네)$/;
-
-const JS_NEUTRAL_OVERRIDE = [[/트리플스타|강승원|재혼|하객\s*포착/, '연예·하객 가십']];
-const JS_HARD_RISK = [
-    [/벌금형|벌금\s*\d|사법\s*제재|식품위생법|농지법\s*위반|생고기\s*상온|상온\s*운반|공갈.*송치|550만원\s*뜯어/, '사법제재·벌금형'],
-    [/믿었는데|떠나가자|다\s*떠나|등\s*돌린|곡소리|비명|외면|눈물/, '점주 이탈·원성'],
-    [/가맹점\s*\d+곳\s*줄|매출도?\s*동반\s*하락|가맹.*해지|폐업|폐점|문\s*닫|철수|퇴출|순감소|50곳\s*순감|꺾였다|급감|해지.*급증|가맹점\s*이탈|점주\s*이탈|매출\s*위축|가맹사업.*흔들/, '가맹해지·매출 위축'],
-    [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|국내.*휘청|부진의\s*수렁/, '실적 악화·적자 수렁'],
-    [/유출|침해|해킹|KISA|개인정보|계좌정보|보안\s*논란|수탁사/, '보안·유출 사고'],
-    [/무더기\s*고소|수백명\s*고소|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|처벌\s*우려|처벌대상|소송\s*위험|청구포기|패소|피고소/, '고소 남발·법적 분쟁'],
-    [/위생|원산지|꼼수|책임\s*회피|외주\s*탓|갑질|공정위|국감|불똥|경영\s*부담.*가중|끊이지\s*않는\s*악재|또\s*악재|0원\s*쿠폰.*논란/, '경영 논란·오너리스크']
-];
-const JS_SPIN_PR = [
-    [/오너\s*리스크\s*해소|리스크.*완화|백종원\s*일냈다|반등\s*열쇠\s*될까|백종원을\s*죽이려는\s*사람들/, '오너리스크 물타기·옹호'],
-    [/(적자|영업손실|영업적자|손실).*(줄었다|줄였다|줄여|감소|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
-    [/(줄었다|줄였다|줄여|감소|축소|개선).*(적자|영업손실|영업적자|손실)/, '적자 축소 물타기']
-];
-const JS_STANDARD_PR = [
-    [/샌드박스|크리에이터.*(협업|IP|식품|손잡|힘|앞세워|승부수)|파삭|원맨쇼.*벗어날까|먹거리.*크리에이터/, '샌드박스·크리에이터 홍보'],
-    [/태국.*(마트|양념육|통할까|식탁|공략|판매)|방콕\s*직접|CP그룹|양념육\s*4종|동남아\s*(유통|공략)|소스\s*해외사업/, '태국·동남아 소스 홍보'],
-    [/흑백요리사|흑백요리사3|안성재.*심사위원|심사위원.*계속|녹화\s*완료|우승자.*확정|해외\s*시장.*노린다/, '흑백요리사·방송 홍보'],
-    [/중국.*매장.*확대|상하이|하루\s*1000잔|불티|무섭게\s*팔린다|中\s*진출|영토\s*확장|아망추.*인기|출점\s*가속|대박\s*조짐|추가\s*출점|더\s*낸다|연착륙/, '중국 빽다방 홍보'],
-    [/우녹스|이탈리아\s*오븐|맛\s*표준화|파트너십|맞손|업무협약|MOU|협약|협력|공동\s*개발|데이터화|탑재|오븐\s*시장|유럽.*투트랙|꺼낸\s*승부수|배달전문점\s*실험/, '해외·신사업 홍보'],
-    [/피자.*(배달|알바|라이더|오토바이|직접|시켰더니|시키셨|선물|홍보|나서|변신)|일일\s*배달|하루\s*배달|일일\s*라이더|치즈킥|소방서/, '유튜브 배달쇼 홍보'],
-    [/소유진|아트하우스|대저택|미술관|내조|애셋맘/, '오너 일가 언플'],
-    [/통영\s*굴|통영굴짬뽕|팔도\s*짬뽕|신제품|신메뉴|출시|선보|프로모션|할인|특가|이벤트|나눔점|기부|체험행사/, '신메뉴·이벤트 홍보'],
-    [/\[똑똑한|\[유통가|\[푸드|브리핑|단신|꽂힌\s*소스시장|성장동력\s*확보/, '보도자료 홍보']
-];
-
-function getNewsKey(title) {
-    return String(title || '').replace(/\W+/g, '').slice(0, 16);
-}
-
-function classifyNewsItem(item) {
-    const rawTitle = item.pure_title || item.title || '';
-    const key = getNewsKey(item.title + ' - ' + item.press);
-    const altKey = getNewsKey(rawTitle);
-    const manualCat = manualNewsCats[key] || manualNewsCats[altKey];
-    if (manualCat) {
-        const mLabels = { RISK: '🚨 수동: 리스크', PR: '🎺 수동: 언플', GEN: '📰 수동: 일반' };
-        return { cat: manualCat, label: mLabels[manualCat], isManual: true, key: manualNewsCats[key] ? key : altKey };
-    }
-    for (const [reg, reason] of JS_NEUTRAL_OVERRIDE) {
-        if (reg.test(rawTitle)) return { cat: 'GEN', label: `📰 일반 (${reason})`, isManual: false, key };
-    }
-    for (const [reg, reason] of JS_HARD_RISK) {
-        if (reg.test(rawTitle)) return { cat: 'RISK', label: `🚨 리스크 (${reason})`, isManual: false, key };
-    }
-    for (const [reg, reason] of JS_SPIN_PR) {
-        if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 물타기 (${reason})`, isManual: false, key };
-    }
-    for (const [reg, reason] of JS_STANDARD_PR) {
-        if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 언플 (${reason})`, isManual: false, key };
-    }
-    for (const [tk, info] of Object.entries(learnedTokens)) {
-        if (rawTitle.includes(tk)) {
-            const prefix = info.cat === 'RISK' ? '🚨 학습: 리스크' : (info.cat === 'PR' ? '🎺 학습: 언플' : '📰 학습: 일반');
-            return { cat: info.cat, label: `${prefix} (${tk})`, isManual: false, key };
-        }
-    }
-    const safeT = rawTitle.replace(/이탈리아/g, '이태리');
-    const rk = userNewsKw.RISK.find(w => safeT.includes(w));
-    if (rk) return { cat: 'RISK', label: `🚨 리스크 (${rk})`, isManual: false, key };
-    const pk = userNewsKw.PR.find(w => safeT.includes(w));
-    if (pk) return { cat: 'PR', label: `🎺 언플 (${pk})`, isManual: false, key };
-    return { cat: 'GEN', label: '📰 일반동향', isManual: false, key };
-}
-
-function buildNewsRowHtml(item, res) {
-    const bCls = res.cat === 'RISK' ? 'b-risk' : (res.cat === 'PR' ? 'b-pr' : 'b-gen');
-    const cCls = res.cat === 'RISK' ? 'news-card-risk' : (res.cat === 'PR' ? 'news-card-pr' : 'news-card-gen');
-    const safeKey = escJsAttr(res.key);
-    const safeRaw = escJsAttr(item.pure_title);
-    const resetBtn = res.isManual
-        ? `<button class="btn btn-cyan" style="padding:1px 6px; font-size:0.72em;" onclick="restoreAutoNewsCat('${safeKey}', '${safeRaw}')">↺ 복구</button>`
-        : '';
-    return `
-    <li class="feed-row ${cCls}">
-        <div class="meta-row">
-            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                <span class="badge ${bCls}" style="cursor:pointer;" title="클릭하여 카테고리 전환 + 자가학습" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}', '${safeRaw}')">${escHtml(res.label)}</span>
-                ${resetBtn}
-            </div>
-            <span><b>${escHtml(item.press)}</b> · ${escHtml(item.date)}</span>
-        </div>
-        <a class="row-title" href="${escHtml(item.link)}" target="_blank">${escHtml(item.title)}</a>
-    </li>`;
-}
-
-function renderAllNewsViews() {
-    const qLow = activeKeywordFilter.toLowerCase();
-    const filtered = [];
-    const counts = { ALL: 0, RISK: 0, PR: 0, GEN: 0 };
-
-    NEWS_ITEMS.forEach(item => {
-        const raw = item.pure_title || item.title || '';
-        if (userNewsKw.SPAM.some(sp => raw.includes(sp))) return;
-        if (qLow && !raw.toLowerCase().includes(qLow) && !(item.press || '').toLowerCase().includes(qLow)) return;
-        const res = classifyNewsItem(item);
-        counts.ALL++;
-        counts[res.cat]++;
-        filtered.push({ item, res });
-    });
-
-    const totalRP = (counts.RISK + counts.PR) || 1;
-    const riskPct = (counts.RISK + counts.PR === 0) ? 0 : Math.round((counts.RISK / totalRP) * 100);
-    const prPct = (counts.RISK + counts.PR === 0) ? 0 : (100 - riskPct);
-
-    document.getElementById('navNewsCount').textContent = counts.ALL;
-    document.getElementById('kpiNewsTotal').textContent = `${counts.ALL}건`;
-    document.getElementById('kpiRiskPct').innerHTML =
-        `<span style="color:var(--red)">${riskPct}%</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--amber)">${prPct}%</span>`;
-    document.getElementById('kpiRiskBar').style.width = riskPct + '%';
-    document.getElementById('kpiPrBar').style.width = prPct + '%';
-
-    document.getElementById('newsRiskBar').style.width = riskPct + '%';
-    document.getElementById('newsPrBar').style.width = prPct + '%';
-    document.getElementById('ratioRiskText').textContent = `🚨 리스크 ${riskPct}% (${counts.RISK}건)`;
-    document.getElementById('ratioGenText').textContent = `📰 일반동향 ${counts.GEN}건`;
-    document.getElementById('ratioPrText').textContent = `🎺 언플·물타기 ${prPct}% (${counts.PR}건)`;
-
-    document.getElementById('overviewNewsList').innerHTML =
-        filtered.slice(0, 14).map(x => buildNewsRowHtml(x.item, x.res)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>검색 결과 없음</li>";
-
-    const riskRows = filtered.filter(x => x.res.cat === 'RISK');
-    const incGen = document.getElementById('chkIncludeGenInRight').checked;
-    const rightRows = filtered.filter(x => x.res.cat === 'PR' || (incGen && x.res.cat === 'GEN'));
-    document.getElementById('splitRiskBadge').textContent = `${riskRows.length}건`;
-    document.getElementById('splitPrBadge').textContent = `${rightRows.length}건`;
-    document.getElementById('newsColRisk').innerHTML =
-        riskRows.map(x => buildNewsRowHtml(x.item, x.res)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>해당 리스크 기사 없음</li>";
-    document.getElementById('newsColPr').innerHTML =
-        rightRows.map(x => buildNewsRowHtml(x.item, x.res)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>해당 언플·일반 기사 없음</li>";
-
-    const tabLabels = {
-        ALL: `전체 (${counts.ALL})`,
-        RISK: `🚨 리스크 (${counts.RISK})`,
-        PR: `🎺 언플·물타기 (${counts.PR})`,
-        GEN: `📰 일반 (${counts.GEN})`
-    };
-    document.querySelectorAll('#newsFilterTabs .tab-pill').forEach(btn => {
-        const f = btn.getAttribute('data-filter');
-        if (tabLabels[f]) btn.textContent = tabLabels[f];
-    });
-    const listRows = filtered.filter(x => currentFilter === 'ALL' || x.res.cat === currentFilter);
-    document.getElementById('newsUnifiedList').innerHTML =
-        listRows.map(x => buildNewsRowHtml(x.item, x.res)).join('') ||
-        "<li class='feed-row' style='color:var(--muted);'>기사 없음</li>";
-}
-
-function setNewsLayout(mode) {
-    document.getElementById('newsSplitBoard').style.display = (mode === 'SPLIT') ? 'grid' : 'none';
-    document.getElementById('newsListBoard').style.display = (mode === 'LIST') ? 'block' : 'none';
-    document.getElementById('btnNewsModeSplit').classList.toggle('active', mode === 'SPLIT');
-    document.getElementById('btnNewsModeList').classList.toggle('active', mode === 'LIST');
-}
-
-function filterNews(cat, btn) {
-    currentFilter = cat;
-    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    renderAllNewsViews();
-}
-
-const LEARN_STOP_WORDS = new Set([
-    '백종원', '백종원의', '백종원이', '더본코리아', '더본', '대표', '빽다방', '홍콩반점',
-    '3분기', '2분기', '1분기', '4분기', '분기', '연속', '억원', '만원', '매출', '적자', '영업손실', '적자폭',
-    '올해', '내년', '하루', '오늘', '최근', '단독', '종합', '해외', '중국', '글로벌', '사업',
-    '결국', '직접', '해외사업', '사람들', '판매', '앞세워', '진출', '추진', '협력', '확대'
-]);
-
-function extractLearnableTokens(titleText) {
-    const words = String(titleText || '').match(/[가-힣A-Za-z]{2,}/g) || [];
-    const out = [];
-    words.forEach(w => {
-        const clean = w.replace(JOSA_REGEX, '');
-        if (clean.length >= 2 && !LEARN_STOP_WORDS.has(clean) && !PRED_REGEX.test(clean)) out.push(clean);
-    });
-    return out.slice(0, 3);
-}
-
-function cycleNewsManualCat(key, curCat, titleText) {
-    const curManual = manualNewsCats[key];
-    let nextCat = null;
-    if (!curManual) nextCat = (curCat === 'RISK') ? 'PR' : 'RISK';
-    else if (curManual === 'RISK') nextCat = 'PR';
-    else if (curManual === 'PR') nextCat = 'GEN';
-    else nextCat = null;
-
-    if (nextCat) {
-        manualNewsCats[key] = nextCat;
-        extractLearnableTokens(titleText).forEach(tk => {
-            learnedTokens[tk] = { cat: nextCat, updated: Date.now() };
-        });
-    } else {
-        delete manualNewsCats[key];
-        extractLearnableTokens(titleText).forEach(tk => { delete learnedTokens[tk]; });
-    }
-    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
-    localStorage.setItem(LEARNED_TOKENS_KEY, JSON.stringify(learnedTokens));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function restoreAutoNewsCat(key, titleText) {
-    delete manualNewsCats[key];
-    extractLearnableTokens(titleText).forEach(tk => { delete learnedTokens[tk]; });
-    localStorage.setItem(MANUAL_NEWS_CAT_KEY, JSON.stringify(manualNewsCats));
-    localStorage.setItem(LEARNED_TOKENS_KEY, JSON.stringify(learnedTokens));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function renderNewsTags() {
-    const renderGrp = (type, elId, cls) => {
-        document.getElementById(elId).innerHTML = userNewsKw[type].map((kw, idx) =>
-            `<span class="kw-edit-tag ${cls}" onclick="removeNewsKw('${type}', ${idx})">${escHtml(kw)} ×</span>`
-        ).join('');
-    };
-    renderGrp('RISK', 'tagsRisk', 'b-risk');
-    renderGrp('PR', 'tagsPr', 'b-pr');
-    renderGrp('SPAM', 'tagsSpam', 'b-gen');
-
-    const entries = Object.entries(learnedTokens);
-    document.getElementById('tagsLearned').innerHTML = entries.length
-        ? entries.map(([tk, info]) => {
-            const cls = info.cat === 'RISK' ? 'b-risk' : (info.cat === 'PR' ? 'b-pr' : 'b-gen');
-            return `<span class="kw-edit-tag ${cls}" onclick="removeLearnedToken('${escJsAttr(tk)}')">${escHtml(tk)} ×</span>`;
-        }).join('')
-        : "<span style='font-size:0.76em; color:var(--muted);'>학습된 단어 없음 (기사 배지 클릭 시 자동 학습)</span>";
-}
-
-function addNewsKw(type) {
-    const id = type === 'RISK' ? 'inputRiskKw' : (type === 'PR' ? 'inputPrKw' : 'inputSpamKw');
-    const input = document.getElementById(id);
-    input.value.trim().split(',').map(s => s.trim()).filter(Boolean).forEach(w => {
-        if (!userNewsKw[type].includes(w)) userNewsKw[type].unshift(w);
-    });
-    input.value = '';
-    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function removeNewsKw(type, idx) {
-    userNewsKw[type].splice(idx, 1);
-    localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function removeLearnedToken(tk) {
-    delete learnedTokens[tk];
-    localStorage.setItem(LEARNED_TOKENS_KEY, JSON.stringify(learnedTokens));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function clearLearnedMemory() {
-    learnedTokens = {};
-    manualNewsCats = {};
-    localStorage.removeItem(LEARNED_TOKENS_KEY);
-    localStorage.removeItem(MANUAL_NEWS_CAT_KEY);
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-function resetNewsDefault() {
-    localStorage.removeItem(NEWS_STORAGE_KEY);
-    clearLearnedMemory();
-    userNewsKw = JSON.parse(JSON.stringify(DEFAULT_NEWS_KW));
-    renderNewsTags();
-    renderAllNewsViews();
-}
-
-// =============================================================================
 // 🦅 골갤 개념글 + 천안문 포렌식 아카이브
 // =============================================================================
 function classifyForensicCat(title) {
     const t = String(title || '');
     if (/소유진|비위|실물|인격|애미|개병신|연대|한마디/.test(t)) return 'OWNER';
-    if (/고소|횡령|오재나|법무법인|식약처|예산|영양사|주작|점주|데스노트|청주|로펌/.test(t)) return 'LEGAL';
+    if (/고소|횡령|오재나|법무법인|식약처|예산|영양사|주작|점주|데스노트|청주|로펌|벌금|과징금/.test(t)) return 'LEGAL';
     if (/호텔|리뷰|후기|카레|족발|우지커피|텍갈이|커피믹스|새마을|피자배달|미니/.test(t)) return 'REVIEW';
     return 'BIZ';
 }
@@ -1092,11 +1255,9 @@ function renderDeletedDcLog(deletedLog) {
     document.getElementById('dcDeletedHeadTitle').textContent = `🚨 천안문 박제소 (${deletedLog.length}건 · 📌확정 ${confirmedCnt})`;
 
     const catCounts = { BIZ: 0, LEGAL: 0, REVIEW: 0, OWNER: 0 };
-    let pmOfficeCount = 0;
-    let datedCount = 0;
+    let pmOfficeCount = 0, datedCount = 0;
     deletedLog.forEach(d => {
-        const c = classifyForensicCat(d.title);
-        catCounts[c]++;
+        catCounts[classifyForensicCat(d.title)]++;
         if (d.detectedAt && d.detectedAt.includes('오후')) { pmOfficeCount++; datedCount++; }
         else if (d.detectedAt && d.detectedAt.includes('오전')) { datedCount++; }
     });
@@ -1107,7 +1268,7 @@ function renderDeletedDcLog(deletedLog) {
 
     const catMeta = [
         ['BIZ', '해외·사업파묘', catCounts.BIZ],
-        ['LEGAL', '고소·법적·식약처', catCounts.LEGAL],
+        ['LEGAL', '고소·법적·제재', catCounts.LEGAL],
         ['REVIEW', '품질·후기·우지', catCounts.REVIEW],
         ['OWNER', '오너·가족·인신', catCounts.OWNER]
     ];
@@ -1115,8 +1276,7 @@ function renderDeletedDcLog(deletedLog) {
         <div class="f-stat ${activeForensicCat === code ? 'active' : ''}" title="클릭하여 필터 (재클릭 시 전체보기)" onclick="setForensicCat('${code}')">
             <div class="f-stat-lbl">${lbl}</div>
             <div class="f-stat-num">${num}</div>
-        </div>
-    `).join('');
+        </div>`).join('');
 
     const qLow = activeKeywordFilter.toLowerCase();
     const visible = deletedLog.filter(d => {
@@ -1134,8 +1294,7 @@ function renderDeletedDcLog(deletedLog) {
 
     document.getElementById('dcDeletedList').innerHTML = visible.length ? visible.map(d => {
         const sNo = String(d.no);
-        const fCat = classifyForensicCat(d.title);
-        const [cName, cCls] = catBadgeMap[fCat];
+        const [cName, cCls] = catBadgeMap[classifyForensicCat(d.title)];
         const statusB = d.confirmed
             ? `<span class="badge" style="background:#be123c; color:#fff;">📌 확정</span>`
             : `<span class="badge b-risk">❓ 확인대기</span>`;
@@ -1167,10 +1326,7 @@ function setForensicCat(code) {
 function toggleConfirmDeletedPost(no) {
     const list = getDeletedLog();
     const t = list.find(d => String(d.no) === String(no));
-    if (t) {
-        t.confirmed = !t.confirmed;
-        saveDeletedLog(list);
-    }
+    if (t) { t.confirmed = !t.confirmed; saveDeletedLog(list); }
 }
 
 function removeSingleDeletedPost(no) {
@@ -1186,15 +1342,8 @@ function manualArchiveDcPost(no) {
     localStorage.setItem(DC_IGNORED_NOS_KEY, JSON.stringify(Array.from(ignoredDeletedNos)));
     const list = getDeletedLog();
     const existing = list.find(d => String(d.no) === String(no));
-    if (existing) {
-        existing.confirmed = true;
-    } else {
-        list.unshift({
-            no: String(p.no), title: p.title, up: p.upvotes,
-            views: p.views, date: p.date, link: p.link,
-            confirmed: true, detectedAt: '수동보관'
-        });
-    }
+    if (existing) existing.confirmed = true;
+    else list.unshift({ no: String(p.no), title: p.title, up: p.upvotes, views: p.views, date: p.date, link: p.link, confirmed: true, detectedAt: '수동보관' });
     saveDeletedLog(list);
 }
 
@@ -1224,8 +1373,7 @@ function clearDeletedHistory() {
 }
 
 function exportDeletedJson() {
-    const data = JSON.stringify(getDeletedLog(), null, 2);
-    const blob = new Blob([data], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(getDeletedLog(), null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `theborn_tiananmen_archive_${new Date().toISOString().slice(0, 10)}.json`;
@@ -1256,6 +1404,9 @@ function importDeletedJson(e) {
 // =============================================================================
 // 🔥 실시간 이슈 명사 레이더 & 통합 검색
 // =============================================================================
+const JOSA_REGEX = /(에서부터|으로부터|에서|으로|이랑|하고|부터|까지|마저|조차|에게|한테|처럼|보다|라고|이라|다는|라는|은|는|이|가|을|를|의|에|로|과|와|도|만|한|할|함|임)$/;
+const PRED_REGEX = /(없어|없어도|없어서|있어|있어도|있어서|같아|같아서|있다|없다|같다|되다|하다|이다|봤다|왔다|갔다|했다|됐다|난다|준다|본다|한다|된다|하면|되면|오면|가면|보면|치면|쓰면|알면|나면|주면|받으면|먹으면|겠냐|겠노|겠네|하노|하냐|하나|할까|볼까|하자|해라|마라|거임|건가|인듯|인가|구만|구나|던데|는데|길래|잖아|더라|봐유|애유|네유|햇네|했네)$/;
+
 function normalizeNoun(word, stopSet, boostList) {
     let w = word.toLowerCase().replace(/[ㄱ-ㅎㅏ-ㅣ]+/g, '');
     if (w.length < 2 || /^\d+$/.test(w) || /^\d+[월일편명개년배위곳잔만원호%시분초분기]+$/.test(w)) return '';
@@ -1363,16 +1514,10 @@ function resetRadarDefault() {
 }
 
 function copyAllPythonConfig() {
-    const mergedKw = JSON.parse(JSON.stringify(userNewsKw));
-    Object.entries(learnedTokens).forEach(([tk, info]) => {
-        if ((info.cat === 'RISK' || info.cat === 'PR') && !mergedKw[info.cat].includes(tk)) {
-            mergedKw[info.cat].unshift(tk);
-        }
-    });
-    const pyCode = "NEWS_KEYWORDS = " + JSON.stringify(mergedKw, null, 4) +
+    const pyCode = "NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) +
         "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4);
     navigator.clipboard.writeText(pyCode).then(() => {
-        alert("✅ 파이썬 설정 코드가 클립보드에 복사되었습니다!");
+        alert("✅ V23 파이썬 설정 코드가 클립보드에 복사되었습니다!");
     });
 }
 
