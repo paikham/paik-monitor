@@ -519,3 +519,60 @@ button { font-family: inherit; }
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
     gap: 8px; margin-top: 8px; font-size: 0.76em; color: var(--muted);
 }
+
+/* ============================================================================= */
+/* 🗺️ V26 히어로 행적·동선 카드 그리드 & 이동 경로 리본 */
+/* ============================================================================= */
+.route-ribbon-box {
+    display: flex; align-items: center; gap: 10px;
+    background: #0a0d14; border: 1px solid var(--line); border-radius: 9px;
+    padding: 8px 12px; margin-bottom: 12px; overflow-x: auto;
+}
+.route-ribbon-flow {
+    display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;
+}
+.route-node {
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    font-size: 0.75em; font-weight: 700; padding: 3px 8px; border-radius: 6px;
+    background: #141a26; border: 1px solid #263148; color: #e2e8f0; cursor: pointer;
+}
+.route-node:hover { border-color: var(--cyan); color: #fff; }
+.route-arrow { color: var(--muted); font-size: 0.75em; font-weight: 800; }
+
+.footprint-card-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+    max-height: 640px; overflow-y: auto; padding-right: 4px;
+}
+.footprint-card-grid::-webkit-scrollbar { width: 5px; }
+.footprint-card-grid::-webkit-scrollbar-thumb { background: #2b354a; border-radius: 99px; }
+@media (max-width: 1180px) { .footprint-card-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 720px) { .footprint-card-grid { grid-template-columns: 1fr; } }
+
+.fp-card {
+    background: #0c1018; border: 1px solid var(--line-strong); border-radius: 11px;
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+    border-top: 3px solid var(--cyan); transition: border-color 0.15s;
+}
+.fp-card:hover { border-color: rgba(56, 189, 248, 0.55); }
+.fp-card.reg-US { border-top-color: #60a5fa; }
+.fp-card.reg-SEA { border-top-color: #fbbf24; }
+.fp-card.reg-CN { border-top-color: #fb7185; }
+.fp-card.reg-EU { border-top-color: #c084fc; }
+.fp-card.reg-KR { border-top-color: #34d399; }
+.fp-card.fp-yt { background: linear-gradient(180deg, rgba(16,185,129,0.06), #0c1018); }
+
+.fp-top {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-size: 0.74em; flex-wrap: wrap;
+}
+.fp-title {
+    font-size: 0.89em; font-weight: 700; color: #f8fafc; line-height: 1.42;
+    text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden; word-break: keep-all;
+}
+.fp-title:hover { color: var(--cyan); }
+.fp-foot {
+    margin-top: auto; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,0.06);
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    font-size: 0.72em; color: var(--muted);
+}
