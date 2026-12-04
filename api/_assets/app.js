@@ -1,5 +1,5 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V26 (Hero Footprint Board + Fixed Manual Key + Hybrid News)
+// THEBORN OSINT COMMAND · V27 (Monthly Itinerary + Full Route Ribbon + Hybrid News)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
@@ -34,6 +34,7 @@ let activeReaderIdx = null;
 let activeKeywordFilter = '';
 let activeForensicCat = 'ALL';
 let activeStatusWindow = 30;
+let activeMovementSource = 'ALL';
 let activeMovementRegion = 'ALL';
 let currentOverviewYtGroup = 'CRITIC';
 let battleScope = 'BAEK_ONLY';
@@ -53,7 +54,7 @@ function loadStored(key, fallbackObj) {
     return JSON.parse(JSON.stringify(fallbackObj));
 }
 
-// V26 뉴스 키워드 사전 마이그레이션
+// V27 뉴스 키워드 사전 마이그레이션
 let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
 if (!Array.isArray(userNewsKw.RISK)) userNewsKw.RISK = [...(DEFAULT_NEWS_KW.RISK || [])];
 if (!Array.isArray(userNewsKw.SHIELD)) userNewsKw.SHIELD = [...(DEFAULT_NEWS_KW.SHIELD || [])];
@@ -72,11 +73,19 @@ userNewsKw.SHIELD = userNewsKw.SHIELD.filter(w => w !== '억지 민원');
 });
 localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
 
+// V27 레이더 불용어 자동 동기화 (#la서, #운영, #굽는다 등 잡단어 정리)
 let userRadarKw = loadStored(RADAR_STORAGE_KEY, DEFAULT_RADAR_KW);
+if (!Array.isArray(userRadarKw.BOOST)) userRadarKw.BOOST = [...(DEFAULT_RADAR_KW.BOOST || [])];
+if (!Array.isArray(userRadarKw.STOP)) userRadarKw.STOP = [...(DEFAULT_RADAR_KW.STOP || [])];
+['la서', '현지', '운영', '굽는다', '식품사업', '직접', '도전', '검증', '공략', '활용'].forEach(sw => {
+    if (!userRadarKw.STOP.includes(sw)) userRadarKw.STOP.unshift(sw);
+});
+localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw));
+
 let manualNewsCats = loadStored(MANUAL_NEWS_CAT_KEY, {});
 let ignoredDeletedNos = new Set(loadStored(DC_IGNORED_NOS_KEY, []));
 
-// V26 FIX: V25 \W+ 버그로 깨진 한글 누락 키(예: "1400") 자동 청소
+// 깨진 구버전 수동 분류 키 정리
 let cleanedManual = false;
 Object.keys(manualNewsCats).forEach(k => {
     if (!k.includes('::') || !/[가-힣]/.test(k)) {
@@ -233,7 +242,7 @@ function checkLastVisitStock() {
 }
 
 // =============================================================================
-// 📰 V26 하이브리드 뉴스 인텔리전스 데스크 (고유 한글 키 + 정밀 판독)
+// 📰 V27 하이브리드 뉴스 인텔리전스 데스크
 // =============================================================================
 const TOPIC_META = {
     LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사/ },
@@ -279,7 +288,6 @@ const JS_STANDARD_PR = [
     [/미니언즈|통영\s*굴|통영굴짬뽕|팔도\s*짬뽕|신제품|신메뉴|출시|선보|프로모션|할인|특가|이벤트|나눔점|기부|일일\s*배달|라이더/, '신메뉴·이벤트 홍보']
 ];
 
-// V26 FIX: 한글 보존 + 언론사명 결합으로 개별 기사 1건씩만 정확히 매칭
 function getNewsKey(title, press) {
     const pClean = String(press || '').replace(/[^가-힣a-zA-Z0-9]/g, '').slice(0, 10);
     const tClean = String(title || '').replace(/[^가-힣a-zA-Z0-9]/g, '').slice(0, 26);
@@ -730,7 +738,7 @@ function resetNewsDefault() {
 }
 
 // =============================================================================
-// 📍 V26 백종원 1·3개월 행적·동선 히어로 보드 (언론 포착 + 유튜브 현장 통합)
+// 📍 V27 백종원 1·3개월 기간별 발자취 연표 (전체 경로 리본 + 월별 그룹)
 // =============================================================================
 const DEFAULT_STATUS_PINS = [
     {
@@ -832,6 +840,14 @@ function setStatusWindow(days) {
     renderStatusRadar();
 }
 
+function setMovementSource(src, btn) {
+    activeMovementSource = src;
+    document.querySelectorAll('#movementSourceTabs .tab-pill').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-src') === src);
+    });
+    renderStatusMovements();
+}
+
 function setMovementRegion(reg, btn) {
     activeMovementRegion = reg;
     document.querySelectorAll('#movementRegionTabs .tab-pill').forEach(b => {
@@ -840,7 +856,53 @@ function setMovementRegion(reg, btn) {
     renderStatusMovements();
 }
 
-// 🎬 본채널·미국채널·더본NOW 현장 영상 -> 행적 카드로 자동 변환 병합
+function jumpToMonthOrRegion(monthKey, region) {
+    if (activeMovementRegion !== 'ALL' && activeMovementRegion !== region) {
+        setMovementRegion('ALL');
+    }
+    const el = document.getElementById('month-block-' + monthKey);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// 🎬 V27: 유튜브 출장·현장 영상 도시명 정밀 추출 (스튜디오 요리·빈 테스트 스트림 제외)
+const YT_STUDIO_SKIP_RE = /실시간\s*스트림|당면만둣국|Kimchi\s*Fried\s*Rice|Chapaguri|김치볶음밥|초간단\s*레시피|화보\s*영상/i;
+
+function parseYoutubeFootprintLocation(title, chKey) {
+    // 1) 국내 일일 피자 배달 (미국 피자 오분류 방지 최우선)
+    if (/피자\s*배달\s*알바|일일\s*배달|라이더/.test(title)) {
+        return { region: 'KR', event: '🇰🇷 국내 빽보이피자 일일배달', short_loc: '🇰🇷 국내배달' };
+    }
+    // 2) [출장 중 배고파_도시] 또는 [Global Street Food_도시] 패턴 정밀 추출
+    if (/일본|오사카|Osaka|토레토레|도쿄|Tokyo/i.test(title)) {
+        const city = /토레토레/.test(title) ? '토레토레시장' : (/도쿄|Tokyo/i.test(title) ? '도쿄' : '오사카');
+        return { region: 'JP', event: `🇯🇵 일본 ${city} 출장`, short_loc: `🇯🇵 ${city}` };
+    }
+    if (/타이베이|대만|Taipei|Taiwan/i.test(title)) {
+        return { region: 'TW', event: '🇹🇼 대만 타이베이 출장', short_loc: '🇹🇼 타이베이' };
+    }
+    if (/토론토|캐나다|Toronto|Canada/i.test(title)) {
+        return { region: 'CA', event: '🇨🇦 캐나다 토론토 출장', short_loc: '🇨🇦 토론토' };
+    }
+    if (/청두|상하이|광저우|중국|Chengdu|Shanghai/i.test(title)) {
+        const city = /상하이|Shanghai/i.test(title) ? '상하이' : '청두';
+        return { region: 'CN', event: `🇨🇳 중국 ${city} 출장`, short_loc: `🇨🇳 ${city}` };
+    }
+    if (/태국|방콕|Bangkok|Thailand/i.test(title)) {
+        return { region: 'SEA', event: '🇹🇭 태국 방콕 출장', short_loc: '🇹🇭 방콕' };
+    }
+    if (/이탈리아|유럽|독일|런던|파리|Italy/i.test(title)) {
+        return { region: 'EU', event: '🇪🇺 유럽 현지 출장', short_loc: '🇪🇺 유럽' };
+    }
+    if (/LA|로스앤젤레스|미국|둘루스|Duluth|BBQ\s*Pizza\s*in\s*LA/i.test(title)) {
+        return { region: 'US', event: '🇺🇸 미국 LA 피자·현장', short_loc: '🇺🇸 LA피자' };
+    }
+    if (/통영|창녕|산토끼|예산|대구/.test(title)) {
+        const spot = /통영/.test(title) ? '통영' : (/창녕|산토끼/.test(title) ? '창녕' : (/예산/.test(title) ? '예산' : '대구'));
+        return { region: 'KR', event: `🇰🇷 국내 ${spot} 촬영`, short_loc: `🇰🇷 ${spot}` };
+    }
+    return null;
+}
+
 function collectYoutubeFootprints() {
     const out = [];
     const nowMs = Date.now();
@@ -850,49 +912,32 @@ function collectYoutubeFootprints() {
         (ch.videos || []).forEach(v => {
             const ageMin = Number(v._age_min);
             if (!ageMin || ageMin > 95 * 1440) return;
-            const daysAgo = Math.max(0, Math.floor(ageMin / 1440));
             const title = (v.title || '').replace(/^\[Shorts\]\s*/i, '').trim();
-            if (!title) return;
+            if (!title || YT_STUDIO_SKIP_RE.test(title)) return;
 
-            let region = 'KR';
-            let evLabel = '🎬 본채널 현장 영상';
-            if (ch.key === 'MRPAIK') {
-                region = 'US';
-                evLabel = '🇺🇸 Mr. Paik 미국 영상';
-            } else if (/미국|LA|푸드트럭|피자|둘루스/i.test(title)) {
-                region = 'US';
-                evLabel = '🇺🇸 미국 현장 영상';
-            } else if (/태국|방콕|동남아/i.test(title)) {
-                region = 'SEA';
-                evLabel = '🇹🇭 동남아 현장 영상';
-            } else if (/중국|상하이|청두/i.test(title)) {
-                region = 'CN';
-                evLabel = '🇨🇳 중국 현장 영상';
-            } else if (/이탈리아|유럽|독일/i.test(title)) {
-                region = 'EU';
-                evLabel = '🇪🇺 유럽 현장 영상';
-            } else if (/통영|창녕|예산|대구|배달|라이더|시장|축제/.test(title)) {
-                region = 'KR';
-                evLabel = '🇰🇷 국내 현장 촬영';
-            } else if (ch.key === 'NOW') {
-                evLabel = '🇰🇷 더본NOW 현장';
-            }
+            const locInfo = parseYoutubeFootprintLocation(title, ch.key);
+            if (!locInfo) return;
 
+            const daysAgo = Math.max(0, Math.floor(ageMin / 1440));
             const ts = Math.floor((nowMs - ageMin * 60000) / 1000);
             const dt = new Date(ts * 1000);
-            const dateShort = `${dt.getFullYear()}.${String(dt.getMonth() + 1).padStart(2, '0')}.${String(dt.getDate()).padStart(2, '0')}`;
+            const yyyy = dt.getFullYear();
+            const mm = String(dt.getMonth() + 1).padStart(2, '0');
+            const dd = String(dt.getDate()).padStart(2, '0');
 
             out.push({
                 kind: 'YT',
                 vid: v.vid,
-                region,
-                event: evLabel,
+                region: locInfo.region,
+                event: locInfo.event,
+                short_loc: locInfo.short_loc,
                 title,
                 snippet: `${ch.name} · ${v.date} 업로드 · 조회수 ${v.views}`,
                 press: ch.name,
                 link: v.link,
                 read_url: v.link,
-                date_short: dateShort,
+                date_short: `${yyyy}.${mm}.${dd}`,
+                month_key: `${yyyy}-${mm}`,
                 _ts: ts,
                 days_ago: daysAgo,
                 count: 1,
@@ -904,30 +949,54 @@ function collectYoutubeFootprints() {
     return out;
 }
 
-// 🗺️ V26 히어로 3열 행적·동선 카드 그리드 + 이동 경로 리본
+// 🗺️ V27 기간 전체 발자취 경로 리본 + 월별 그룹 연표 렌더링
 function renderStatusMovements() {
     const qLow = activeKeywordFilter.toLowerCase();
-    const combinedMovs = [...(STATUS_FEEDS.movements || []), ...collectYoutubeFootprints()]
-        .sort((a, b) => (b._ts || 0) - (a._ts || 0));
+    const pressItems = (STATUS_FEEDS.movements || []).map(m => ({
+        ...m,
+        month_key: m.month_key || (m.date_short || '').slice(0, 7).replace('.', '-'),
+        short_loc: m.short_loc || m.event
+    }));
+    const ytItems = collectYoutubeFootprints();
+    const allItems = [...pressItems, ...ytItems].sort((a, b) => (b._ts || 0) - (a._ts || 0));
 
-    const inWindow = combinedMovs.filter(m => {
+    // 1) 기간 + 검색어 + 출처 필터
+    const inWindowBySrc = allItems.filter(m => {
         if (m.days_ago > activeStatusWindow) return false;
+        if (activeMovementSource !== 'ALL' && m.kind !== activeMovementSource) return false;
         if (qLow) {
-            const hay = `${m.event || ''} ${m.title || ''} ${m.snippet || ''} ${m.press || ''}`.toLowerCase();
+            const hay = `${m.event || ''} ${m.short_loc || ''} ${m.title || ''} ${m.snippet || ''} ${m.press || ''}`.toLowerCase();
             if (!hay.includes(qLow)) return false;
         }
         return true;
     });
 
-    const regCounts = { ALL: inWindow.length, US: 0, SEA: 0, CN: 0, EU: 0, KR: 0 };
-    inWindow.forEach(m => { if (regCounts[m.region] !== undefined) regCounts[m.region]++; });
+    // 출처 탭 카운트 갱신 (기간 내 전체 기준)
+    const inWindowAll = allItems.filter(m => m.days_ago <= activeStatusWindow);
+    const pressCnt = inWindowAll.filter(m => m.kind === 'PRESS').length;
+    const ytCnt = inWindowAll.filter(m => m.kind === 'YT').length;
+    const srcLabels = {
+        ALL: `전체 발자취 (${inWindowAll.length})`,
+        PRESS: `📰 실제 보도·포착 (${pressCnt})`,
+        YT: `🎬 유튜브 출장 (${ytCnt})`
+    };
+    document.querySelectorAll('#movementSourceTabs .tab-pill').forEach(btn => {
+        const s = btn.getAttribute('data-src');
+        if (srcLabels[s]) btn.textContent = srcLabels[s];
+    });
 
+    // 지역 탭 카운트 갱신
+    const regCounts = { ALL: inWindowBySrc.length, US: 0, JP: 0, CN: 0, SEA: 0, TW: 0, EU: 0, CA: 0, KR: 0 };
+    inWindowBySrc.forEach(m => { if (regCounts[m.region] !== undefined) regCounts[m.region]++; });
     const regLabels = {
         ALL: `전체 (${regCounts.ALL})`,
         US: `🇺🇸미국 (${regCounts.US})`,
-        SEA: `🇹🇭동남아 (${regCounts.SEA})`,
+        JP: `🇯🇵일본 (${regCounts.JP})`,
         CN: `🇨🇳중국 (${regCounts.CN})`,
+        SEA: `🇹🇭동남아 (${regCounts.SEA})`,
+        TW: `🇹🇼대만 (${regCounts.TW})`,
         EU: `🇪🇺유럽 (${regCounts.EU})`,
+        CA: `🇨🇦캐나다 (${regCounts.CA})`,
         KR: `🇰🇷국내 (${regCounts.KR})`
     };
     document.querySelectorAll('#movementRegionTabs .tab-pill').forEach(btn => {
@@ -935,62 +1004,108 @@ function renderStatusMovements() {
         if (regLabels[r]) btn.textContent = regLabels[r];
     });
 
-    // 🧭 포착 이동 경로 리본 (중복 사건 제거, 최신순 왼쪽 → 과거 오른쪽)
+    // 2) 🧭 기간 전체 발자취 경로 리본 (컷오프 해제 · 연속 동일 거점만 압축해 30일/90일 전체 흐름 표시)
     const routeNodes = [];
-    const seenEv = new Set();
-    inWindow.forEach(m => {
-        const key = m.event;
-        if (!seenEv.has(key) && routeNodes.length < 9) {
-            seenEv.add(key);
-            routeNodes.push({ event: m.event, date: (m.date_short || '').slice(5), region: m.region });
+    inWindowBySrc.forEach(m => {
+        const lbl = m.short_loc || m.event;
+        const prev = routeNodes[routeNodes.length - 1];
+        // 바로 직전 거점과 같고 4일 이내면 합침 (단, 며칠 뒤 다시 방문했으면 별도 발자취로 표시!)
+        if (prev && prev.short_loc === lbl && Math.abs(prev.days_ago - m.days_ago) <= 4) {
+            return;
         }
+        routeNodes.push({
+            short_loc: lbl,
+            date: (m.date_short || '').slice(5),
+            month_key: m.month_key,
+            region: m.region,
+            days_ago: m.days_ago,
+            isYt: m.kind === 'YT'
+        });
     });
+
+    const periodLabel = activeStatusWindow === 30 ? '최근 1개월 (30일)' : '최근 3개월 (90일)';
+    const firstDate = routeNodes.length ? routeNodes[routeNodes.length - 1].date : '-';
+    const lastDate = routeNodes.length ? routeNodes[0].date : '-';
+    document.getElementById('routeRibbonTitle').textContent =
+        `🧭 ${periodLabel} 전체 발자취 경로 · ${routeNodes.length}개 거점 (${firstDate} ~ ${lastDate} · 최신 → 과거순)`;
+
     document.getElementById('statusRouteRibbon').innerHTML = routeNodes.length
         ? routeNodes.map((n, i) => `
             ${i > 0 ? '<span class="route-arrow">◀</span>' : ''}
-            <span class="route-node" title="클릭하여 해당 지역 필터" onclick="setMovementRegion('${n.region}')">
-                <span>${escHtml(n.event)}</span>
+            <span class="route-node ${n.isYt ? 'node-yt' : ''}" title="${n.isYt ? '유튜브 출장 영상' : '언론 포착'} · 클릭 시 해당 월로 이동" onclick="jumpToMonthOrRegion('${escJsAttr(n.month_key)}', '${n.region}')">
+                <span>${escHtml(n.short_loc)}</span>
                 <span style="color:var(--muted); font-weight:500;">${escHtml(n.date)}</span>
             </span>`).join('')
-        : '<span style="font-size:0.75em; color:var(--muted);">포착된 이동 경로가 없습니다.</span>';
+        : `<span style="font-size:0.75em; color:var(--muted);">최근 ${activeStatusWindow}일 내 포착된 이동 경로가 없습니다.</span>`;
 
-    const visible = inWindow.filter(m => activeMovementRegion === 'ALL' || m.region === activeMovementRegion);
+    // 3) 지역 필터 적용 후 월별(YYYY-MM) 그룹핑 연표 렌더링
+    const visible = inWindowBySrc.filter(m => activeMovementRegion === 'ALL' || m.region === activeMovementRegion);
     document.getElementById('statusMovementBadge').textContent = `포착 ${visible.length}건 (${activeStatusWindow}일)`;
 
-    document.getElementById('statusMovementGrid').innerHTML = visible.length ? visible.map(m => {
-        const isYt = m.kind === 'YT';
-        const dayStr = m.days_ago === 0 ? '오늘' : `${m.days_ago}일 전`;
-        const extraTag = isYt
-            ? `<span class="badge b-green" style="font-size:0.72em;">🎬 유튜브</span>`
-            : (m.count > 1 ? `<span class="cluster-count-pill" title="${escHtml((m.press_list || []).join(', '))}">+${m.count - 1}건 압축</span>` : buildSourcePillHtml(m.sources));
+    const container = document.getElementById('statusMonthlyTimeline');
+    if (!visible.length) {
+        container.innerHTML = `<div style="text-align:center; padding:36px; color:var(--muted);">최근 ${activeStatusWindow}일 내 해당 조건의 발자취가 없습니다.</div>`;
+        return inWindowAll.length;
+    }
 
-        const pressTail = isYt
-            ? `📺 ${m.press}`
-            : ((m.press_list && m.press_list.length > 1) ? `📰 ${m.press_list.slice(0, 3).join(' · ')}` : `📰 ${m.press}`);
+    const monthMap = new Map();
+    visible.forEach(m => {
+        const mk = m.month_key || '기타';
+        if (!monthMap.has(mk)) monthMap.set(mk, []);
+        monthMap.get(mk).push(m);
+    });
 
-        const actionBtn = isYt
-            ? `<button class="btn btn-green" style="padding:2px 8px; font-size:0.74em; background:var(--green-dim); color:var(--green); border-color:rgba(16,185,129,0.45);" onclick="playInlineVideo('${m.vid}', '${escJsAttr(m.title)}')">▶ 바로재생</button>`
-            : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.74em;" onclick="openExternalReader('${escJsAttr(m.read_url || m.link)}', '${escJsAttr(m.title)}', '${escJsAttr(m.press)}', '${escJsAttr(m.date_short)}')">📖 본문</button>`;
+    const monthKeys = Array.from(monthMap.keys()).sort((a, b) => b.localeCompare(a));
+    container.innerHTML = monthKeys.map(mk => {
+        const items = monthMap.get(mk);
+        const [yy, mm] = mk.split('-');
+        const monthTitle = (yy && mm) ? `📅 ${yy}년 ${parseInt(mm, 10)}월 (${items.length}건)` : `📅 ${mk} (${items.length}건)`;
+        const uniqueStops = Array.from(new Set(items.map(x => x.short_loc || x.event))).slice(0, 7).join(' · ');
+
+        const cardsHtml = items.map(m => {
+            const isYt = m.kind === 'YT';
+            const dayStr = m.days_ago === 0 ? '오늘' : `${m.days_ago}일 전`;
+            const extraTag = isYt
+                ? `<span class="badge b-green" style="font-size:0.72em;">🎬 유튜브</span>`
+                : (m.count > 1 ? `<span class="cluster-count-pill" title="${escHtml((m.press_list || []).join(', '))}">+${m.count - 1}건 압축</span>` : buildSourcePillHtml(m.sources));
+
+            const pressTail = isYt
+                ? `📺 ${m.press}`
+                : ((m.press_list && m.press_list.length > 1) ? `📰 ${m.press_list.slice(0, 3).join(' · ')}` : `📰 ${m.press}`);
+
+            const actionBtn = isYt
+                ? `<button class="btn" style="padding:2px 8px; font-size:0.74em; background:var(--green-dim); color:var(--green); border-color:rgba(16,185,129,0.45);" onclick="playInlineVideo('${m.vid}', '${escJsAttr(m.title)}')">▶ 바로재생</button>`
+                : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.74em;" onclick="openExternalReader('${escJsAttr(m.read_url || m.link)}', '${escJsAttr(m.title)}', '${escJsAttr(m.press)}', '${escJsAttr(m.date_short)}')">📖 본문</button>`;
+
+            return `
+            <div class="fp-card reg-${escHtml(m.region)} ${isYt ? 'fp-yt' : ''}">
+                <div class="fp-top">
+                    <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                        <span class="badge b-topic" style="color:#f1f5f9;">${escHtml(m.event)}</span>
+                        ${extraTag}
+                    </div>
+                    <span style="color:var(--amber); font-weight:700;">${escHtml(m.date_short)} · ${dayStr}</span>
+                </div>
+                <a class="fp-title" href="${escHtml(m.link)}" target="_blank">${escHtml(m.title)}</a>
+                ${m.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(m.snippet)}</div>` : ''}
+                <div class="fp-foot">
+                    <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(pressTail)}</span>
+                    ${actionBtn}
+                </div>
+            </div>`;
+        }).join('');
 
         return `
-        <div class="fp-card reg-${escHtml(m.region)} ${isYt ? 'fp-yt' : ''}">
-            <div class="fp-top">
-                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
-                    <span class="badge b-topic" style="color:#f1f5f9;">${escHtml(m.event)}</span>
-                    ${extraTag}
-                </div>
-                <span style="color:var(--amber); font-weight:700;">${escHtml(m.date_short)} · ${dayStr}</span>
+        <div class="month-block" id="month-block-${escHtml(mk)}">
+            <div class="month-header-bar">
+                <span class="month-header-title">${monthTitle}</span>
+                <span class="month-header-stops">${escHtml(uniqueStops)}</span>
             </div>
-            <a class="fp-title" href="${escHtml(m.link)}" target="_blank">${escHtml(m.title)}</a>
-            ${m.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(m.snippet)}</div>` : ''}
-            <div class="fp-foot">
-                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(pressTail)}</span>
-                ${actionBtn}
-            </div>
+            <div class="footprint-card-grid" style="max-height:none; overflow:visible; padding-right:0;">${cardsHtml}</div>
         </div>`;
-    }).join('') : `<div style="grid-column:1/-1; text-align:center; padding:32px; color:var(--muted);">최근 ${activeStatusWindow}일 내 해당 조건의 포착 행적이 없습니다.</div>`;
+    }).join('');
 
-    return inWindow.length;
+    return inWindowAll.length;
 }
 
 // 📊 네이버 DataLab 검색어 트렌드 SVG 그래프 (30일 / 90일 토글 연동)
@@ -1132,7 +1247,7 @@ function renderStatusRadar() {
             </li>`;
         }).join('')
         : `<li class="feed-row" style="color:var(--muted); line-height:1.6;">
-            최근 ${activeStatusWindow}일 내 수집된 카페·블로그 목격 글이 없습니다. 기간을 <b>90일</b>로 전환하거나 NCP 앱의 [카페·블로그·웹문서] 권한을 확인해 주세요.
+            최근 ${activeStatusWindow}일 내 수집된 카페·블로그 목격 글이 없습니다. 상단 기간을 <b>90일</b>로 전환해 보세요.
            </li>`;
 
     document.getElementById('navStatusCount').textContent = `${movCount}건`;
@@ -1640,7 +1755,7 @@ function removeRadarKw(type, idx) { userRadarKw[type].splice(idx, 1); localStora
 function resetRadarDefault() { localStorage.removeItem(RADAR_STORAGE_KEY); userRadarKw = JSON.parse(JSON.stringify(DEFAULT_RADAR_KW)); renderRadarTags(); recomputeRadarKeywords(); }
 function copyAllPythonConfig() {
     const pyCode = "NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4);
-    navigator.clipboard.writeText(pyCode).then(() => alert("✅ V26 파이썬 설정 코드가 클립보드에 복사되었습니다!"));
+    navigator.clipboard.writeText(pyCode).then(() => alert("✅ V27 파이썬 설정 코드가 클립보드에 복사되었습니다!"));
 }
 function switchChart(url, btn) {
     document.getElementById('stockChartImg').src = url;
