@@ -1,5 +1,5 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V24 (Hybrid News + 12R Battle + Status Radar)
+// THEBORN OSINT COMMAND · V25 (Hybrid News + 12R Battle + 90D Status Radar)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
@@ -7,7 +7,7 @@ const DC_PAGE2_POSTS = BOOT_DATA.dcPage2Posts || [];
 const DC_PAGE2_META = BOOT_DATA.dcPage2Meta || { nos: [], titles: [] };
 const NEWS_ITEMS = (BOOT_DATA.newsItems || []).map((item, idx) => ({ ...item, _idx: idx }));
 const NEWS_API_META = BOOT_DATA.newsApiMeta || {};
-const STATUS_FEEDS = BOOT_DATA.statusFeeds || { overseas: [], sns_web: [] };
+const STATUS_FEEDS = BOOT_DATA.statusFeeds || { movements: [], sightings: [], trend: { ok: false, series: [] } };
 const YT_CHANNELS = BOOT_DATA.ytChannels || [];
 const YT_SEARCH = BOOT_DATA.ytSearch || [];
 const RYD_DATA = BOOT_DATA.rydData || {};
@@ -33,6 +33,8 @@ let activeNewsLayout = 'DESK';
 let activeReaderIdx = null;
 let activeKeywordFilter = '';
 let activeForensicCat = 'ALL';
+let activeStatusWindow = 30;
+let activeMovementRegion = 'ALL';
 let currentOverviewYtGroup = 'CRITIC';
 let battleScope = 'BAEK_ONLY';
 let chartMetric = 'VIEWS';
@@ -51,16 +53,15 @@ function loadStored(key, fallbackObj) {
     return JSON.parse(JSON.stringify(fallbackObj));
 }
 
-// V24 뉴스 키워드 사전 마이그레이션 + 오분류 유발어 정리
+// V25 뉴스 키워드 사전 마이그레이션
 let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
 if (!Array.isArray(userNewsKw.RISK)) userNewsKw.RISK = [...(DEFAULT_NEWS_KW.RISK || [])];
 if (!Array.isArray(userNewsKw.SHIELD)) userNewsKw.SHIELD = [...(DEFAULT_NEWS_KW.SHIELD || [])];
 if (!Array.isArray(userNewsKw.PR)) userNewsKw.PR = [...(DEFAULT_NEWS_KW.PR || [])];
 if (!Array.isArray(userNewsKw.SPAM)) userNewsKw.SPAM = [...(DEFAULT_NEWS_KW.SPAM || [])];
 
-// 벌금형 기사 인용문 오분류 방지: '억지 민원' 단독 쉴드 트리거 제거
 userNewsKw.SHIELD = userNewsKw.SHIELD.filter(w => w !== '억지 민원');
-['벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막', '보복출점'].forEach(k => {
+['벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막', '보복출점', '본업 줄', '수익화 시계'].forEach(k => {
     if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k);
 });
 ['최훈민', '최훈민의 심연', 'Oh!쎈 이슈', '백종원을 죽이려는 사람들', '백종원 까기', '죽을 죄', '음모론', '피로도'].forEach(k => {
@@ -222,11 +223,11 @@ function checkLastVisitStock() {
 }
 
 // =============================================================================
-// 📰 V24 하이브리드 뉴스 인텔리전스 데스크 (이중 분류 + 교차검증 + 3단계 본문 리더)
+// 📰 V25 하이브리드 뉴스 인텔리전스 데스크
 // =============================================================================
 const TOPIC_META = {
     LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사/ },
-    BIZ:    { label: '📉 실적·가맹',      reg: /적자|영업손실|매출|가맹점|가맹|점주|폐업|폐점|순감|해지|주가|시총|실적|반토막|휘청|수렁|상장|공모가|종토방|보복출점/ },
+    BIZ:    { label: '📉 실적·가맹',      reg: /적자|영업손실|매출|가맹점|가맹|점주|폐업|폐점|순감|해지|주가|시총|실적|반토막|휘청|수렁|상장|공모가|종토방|보복출점|본업\s*줄|수익화\s*시계/ },
     GLOBAL: { label: '🌎 해외·신사업',    reg: /미국|LA|둘루스|애틀랜타|조지아|한신포차|푸드트럭|태국|방콕|동남아|중국|상하이|청두|해외|글로벌|TBK|우녹스|이탈리아|유럽|샌드박스|크리에이터|파삭|MOU|협약|신사업|양념육|진출|수출|K피자|불고기피자/ },
     MEDIA:  { label: '📺 방송·언론·쉴드', reg: /최훈민|OSEN|Oh!쎈|흑백요리사|안성재|심사위원|유튜브|방송|예능|소유진|김재환|오재나|커뮤니티|백종원\s*까기|음모론|칼럼|피로도|골목식당|장사천재|생중계|라방|트리플스타/ },
     BRAND:  { label: '🍽️ 브랜드·일반',    reg: /.*/ }
@@ -236,13 +237,11 @@ const JS_NEUTRAL_OVERRIDE = [
     [/트리플스타|강승원|재혼|결혼식\s*포착|하객\s*포착/, '연예·하객 가십']
 ];
 
-// 최우선 확정 쉴드 (특정 칼럼니스트·매체·프레임)
 const JS_EXPLICIT_SHIELD = [
     [/최훈민|최훈민의\s*심연|백종원을\s*죽이려는\s*사람들/, '최훈민 쉴드 칼럼'],
     [/Oh!쎈\s*이슈|백종원\s*죽을\s*죄|커뮤니티\s*놀이\s*된.*까기|백종원\s*까기.*지겹|조직화된\s*음모론/, 'OSEN·음모론 쉴드']
 ];
 
-// 일반 물타기 쉴드 (벌금형·위반 등 하드 리스크가 없을 때만 적용)
 const JS_SOFT_SHIELD = [
     [/오너\s*리스크\s*해소|리스크.*완화|과도한\s*마녀사냥|백종원\s*일냈다|반등\s*열쇠\s*될까/, '오너리스크 물타기'],
     [/(적자|영업손실|영업적자|손실).*(줄었다|줄였다|줄여|감소|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
@@ -252,15 +251,15 @@ const JS_SOFT_SHIELD = [
 const JS_HARD_RISK = [
     [/벌금형|벌금\s*\d|벌금\s*확정|또\s*벌금|과징금|과태료|사법\s*제재|식품위생법|농지법\s*위반|생고기\s*상온|상온\s*운반|공갈.*송치|550만원\s*뜯어|소비기한/, '사법제재·벌금·위반'],
     [/믿었는데|떠나가자|다\s*떠나|등\s*돌린|곡소리|비명|외면|눈물/, '점주 이탈·원성'],
-    [/가맹점\s*\d+곳\s*줄|매출도?\s*동반\s*하락|가맹.*해지|폐업|폐점|문\s*닫|철수|퇴출|순감소|순감|꺾였다|급감|해지.*급증|가맹점\s*이탈|점주\s*이탈|매출\s*위축|가맹사업.*흔들/, '가맹해지·매출 위축'],
-    [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|부진의\s*수렁/, '실적 악화·적자 수렁'],
+    [/가맹점\s*\d+곳\s*줄|매출도?\s*동반\s*하락|가맹.*해지|폐업|폐점|문\s*닫|철수|퇴출|순감소|순감|꺾였다|급감|해지.*급증|가맹점\s*이탈|점주\s*이탈|매출\s*위축|가맹사업.*흔들|본업\s*줄었/, '가맹해지·매출 위축'],
+    [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|부진의\s*수렁|신사업은\s*걸음마|수익화\s*시계/, '실적 악화·수익성 우려'],
     [/유출|침해|해킹|KISA|개인정보|계좌정보|보안\s*논란|수탁사/, '보안·유출 사고'],
     [/무더기\s*고소|수백명\s*고소|강공\s*택한|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|청구포기|패소|피고소|모욕죄/, '고소 남발·입틀막'],
     [/보복출점|방문\s*취소|배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크']
 ];
 
 const JS_STANDARD_PR = [
-    [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K피자.*경쟁력|TBK\s*소스.*알리기|빽보이피자.*푸드트럭|LA서\s*통할까/, 'LA 피자·푸드트럭 홍보'],
+    [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K피자.*경쟁력|TBK\s*소스.*알리기|빽보이피자.*푸드트럭|LA서\s*통할까|피자로\s*미국\s*간다|빽보이\s*가능성/, 'LA 피자·푸드트럭 홍보'],
     [/샌드박스|크리에이터.*(협업|IP|식품|손잡|힘|앞세워|승부수)|파삭|원맨쇼.*벗어날까|먹거리.*크리에이터/, '샌드박스·크리에이터 홍보'],
     [/태국.*(마트|양념육|통할까|식탁|공략|판매)|방콕\s*직접|CP그룹|양념육\s*4종|동남아\s*(유통|공략)|소스\s*해외사업/, '태국·동남아 소스 홍보'],
     [/흑백요리사3?.*(심사위원|녹화\s*완료|우승자|확정|출격)|안성재.*심사위원/, '흑백요리사·방송 홍보'],
@@ -289,41 +288,30 @@ function classifyNewsItem(item) {
     const key = getNewsKey(rawTitle);
     const topic = detectNewsTopic(rawTitle, snippet, press);
 
-    // 1) 개별 기사 수동 판정 최우선
     const manualCat = manualNewsCats[key];
     if (manualCat) {
         const mLabels = { RISK: '🚨 수동: 리스크', SHIELD: '🎭 수동: 쉴드감시', PR: '🎺 수동: 언플', GEN: '📰 수동: 중립' };
         return { cat: manualCat, label: mLabels[manualCat] || '📰 수동', isManual: true, key, topic };
     }
 
-    // 2) 단순 연예·가십 중립 오버라이드 (트리플스타 결혼식 등)
     for (const [reg, reason] of JS_NEUTRAL_OVERRIDE) {
         if (reg.test(rawTitle)) return { cat: 'GEN', label: `📰 중립 (${reason})`, isManual: false, key, topic };
     }
-
-    // 3) 확정 쉴드 칼럼·매체 감시 (최훈민, OSEN Oh!쎈 이슈)
     for (const [reg, reason] of JS_EXPLICIT_SHIELD) {
         if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
     }
-
-    // 4) 강력 리스크 패턴 (벌금형·위반·고소 등은 인용문에 '억지 민원'이 있어도 무조건 리스크!)
     for (const [reg, reason] of JS_HARD_RISK) {
         if (reg.test(rawTitle)) return { cat: 'RISK', label: `🚨 리스크 (${reason})`, isManual: false, key, topic };
     }
-
-    // 5) 일반 물타기 쉴드 및 사용자 쉴드 키워드
     for (const [reg, reason] of JS_SOFT_SHIELD) {
         if (reg.test(combined)) return { cat: 'SHIELD', label: `🎭 쉴드 (${reason})`, isManual: false, key, topic };
     }
     const sk = userNewsKw.SHIELD.find(w => combined.includes(w));
     if (sk) return { cat: 'SHIELD', label: `🎭 쉴드감시 (${sk})`, isManual: false, key, topic };
 
-    // 6) 표준 보도자료·언플 패턴 (제목 우선)
     for (const [reg, reason] of JS_STANDARD_PR) {
         if (reg.test(rawTitle)) return { cat: 'PR', label: `🎺 언플 (${reason})`, isManual: false, key, topic };
     }
-
-    // 7) 리드문 포함 2차 정밀 판독
     for (const [reg, reason] of JS_HARD_RISK) {
         if (reg.test(snippet)) return { cat: 'RISK', label: `🚨 리스크·요약 (${reason})`, isManual: false, key, topic };
     }
@@ -331,7 +319,6 @@ function classifyNewsItem(item) {
         if (reg.test(snippet)) return { cat: 'PR', label: `🎺 언플·요약 (${reason})`, isManual: false, key, topic };
     }
 
-    // 8) 사용자 사전 키워드 매칭
     const safeTitle = rawTitle.replace(/이탈리아/g, '이태리');
     const rkTitle = userNewsKw.RISK.find(w => safeTitle.includes(w));
     if (rkTitle) return { cat: 'RISK', label: `🚨 리스크 (${rkTitle})`, isManual: false, key, topic };
@@ -367,9 +354,7 @@ function buildNewsRowHtml(item, res, compact = false) {
     const resetBtn = res.isManual
         ? `<button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="restoreAutoNewsCat('${safeKey}')">↺</button>`
         : '';
-    const snipHtml = item.snippet
-        ? `<div class="news-snippet">${escHtml(item.snippet)}</div>`
-        : '';
+    const snipHtml = item.snippet ? `<div class="news-snippet">${escHtml(item.snippet)}</div>` : '';
 
     return `
     <li class="feed-row ${cCls} ${isReading}" id="news-row-${item._idx}">
@@ -377,7 +362,7 @@ function buildNewsRowHtml(item, res, compact = false) {
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                 ${buildSourcePillHtml(item.sources)}
                 <span class="badge b-topic">${topicLabel}</span>
-                <span class="badge ${bCls}" style="cursor:pointer;" title="클릭하여 이 기사의 논조 수동 변경" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}')">${escHtml(res.label)}</span>
+                <span class="badge ${bCls}" style="cursor:pointer;" title="클릭하여 논조 수동 변경" onclick="cycleNewsManualCat('${safeKey}', '${res.cat}')">${escHtml(res.label)}</span>
                 ${resetBtn}
             </div>
             <div style="display:flex; align-items:center; gap:6px;">
@@ -598,11 +583,9 @@ async function openArticleReader(idx) {
     if (!item) return;
     switchView('news');
     if (activeNewsLayout !== 'DESK') setNewsLayout('DESK');
-
     activeReaderIdx = idx;
     renderAllNewsViews();
-    const cacheKey = 'news_' + idx;
-    await fetchAndRenderReader(cacheKey, item, true);
+    await fetchAndRenderReader('news_' + idx, item, true);
 }
 
 async function openExternalReader(url, title, press, date) {
@@ -733,7 +716,7 @@ function resetNewsDefault() {
 }
 
 // =============================================================================
-// 📍 V24 백종원 근황 & 해외 동선 레이더
+// 📍 V25 백종원 1·3개월 동선 레이더 + DataLab 검색어 트렌드 + 카페·블로그 목격
 // =============================================================================
 const DEFAULT_STATUS_PINS = [
     {
@@ -766,8 +749,7 @@ const DEFAULT_STATUS_PINS = [
 ];
 
 function getStatusPins() {
-    const custom = loadStored(STATUS_PINS_KEY, []);
-    return [...DEFAULT_STATUS_PINS, ...custom];
+    return [...DEFAULT_STATUS_PINS, ...loadStored(STATUS_PINS_KEY, [])];
 }
 
 function computeDdayBadge(dateStr) {
@@ -786,8 +768,7 @@ function computeDdayBadge(dateStr) {
 }
 
 function renderStatusTimeline() {
-    const pins = getStatusPins();
-    document.getElementById('statusTimelineGrid').innerHTML = pins.map(p => {
+    document.getElementById('statusTimelineGrid').innerHTML = getStatusPins().map(p => {
         const d = computeDdayBadge(p.date);
         const delBtn = p.builtIn ? '' : `<button class="btn" style="padding:1px 6px; font-size:0.72em; color:var(--red);" onclick="removeCustomStatusPin('${escJsAttr(p.id)}')">✕</button>`;
         return `
@@ -826,18 +807,193 @@ function addCustomStatusPin() {
 }
 
 function removeCustomStatusPin(id) {
-    const custom = loadStored(STATUS_PINS_KEY, []).filter(p => p.id !== id);
-    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(custom));
+    localStorage.setItem(STATUS_PINS_KEY, JSON.stringify(loadStored(STATUS_PINS_KEY, []).filter(p => p.id !== id)));
     renderStatusTimeline();
+}
+
+function setStatusWindow(days) {
+    activeStatusWindow = days;
+    document.getElementById('btnStatus30d').classList.toggle('active', days === 30);
+    document.getElementById('btnStatus90d').classList.toggle('active', days === 90);
+    renderStatusRadar();
+}
+
+function setMovementRegion(reg, btn) {
+    activeMovementRegion = reg;
+    btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    renderStatusMovements();
+}
+
+// 📊 네이버 DataLab 검색어 트렌드 SVG 그래프 (30일 / 90일 토글連動)
+function renderNaverTrendChart() {
+    const trend = STATUS_FEEDS.trend || { ok: false, series: [] };
+    const badge = document.getElementById('trendStatusBadge');
+    const wrap = document.getElementById('naverTrendChartWrap');
+
+    if (!trend.ok || !Array.isArray(trend.series) || !trend.series.length) {
+        badge.className = 'badge b-pr';
+        badge.textContent = trend.reason === 'no_key' ? 'NCP 키 미설정' : `미연동 (${trend.reason || '권한확인'})`;
+        wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:10px 4px;">
+            💡 NCP NAVER API HUB 앱 설정에서 <b>검색어트렌드(DataLab Search Trend API)</b>가 체크되어 있으면 최근 30일·90일 검색량 추이 그래프가 자동 표시됩니다.
+        </div>`;
+        return;
+    }
+
+    const baseDates = (trend.series[0].data || []).map(d => d.period);
+    const totalLen = baseDates.length;
+    if (totalLen < 2) {
+        wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:10px;">트렌드 데이터가 부족합니다.</div>`;
+        return;
+    }
+
+    const sliceCount = Math.min(activeStatusWindow, totalLen);
+    const dates = baseDates.slice(-sliceCount);
+    const dateIdxMap = new Map(dates.map((d, i) => [d, i]));
+
+    const colors = ['#38bdf8', '#fbbf24', '#ff4d6d'];
+    const seriesValues = trend.series.slice(0, 3).map((s) => {
+        const vals = new Array(dates.length).fill(0);
+        (s.data || []).forEach(pt => {
+            const idx = dateIdxMap.get(pt.period);
+            if (idx !== undefined) vals[idx] = Number(pt.ratio) || 0;
+        });
+        let maxV = -1, maxIdx = 0;
+        vals.forEach((v, i) => { if (v > maxV) { maxV = v; maxIdx = i; } });
+        return { title: s.title, vals, maxV: Math.max(0, maxV), peakDate: dates[maxIdx] || '' };
+    });
+
+    const W = 820, H = 160, padL = 30, padR = 14, padT = 14, padB = 24;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const xAt = (i) => padL + (i / Math.max(1, dates.length - 1)) * plotW;
+    const yAt = (v) => padT + plotH - (Math.min(100, Math.max(0, v)) / 100) * plotH;
+
+    let gridSvg = '';
+    [0, 25, 50, 75, 100].forEach(val => {
+        const y = yAt(val).toFixed(1);
+        gridSvg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#1f2738" stroke-dasharray="3,3" stroke-width="1"/>`;
+        gridSvg += `<text x="${padL - 5}" y="${Number(y) + 3}" fill="#64748b" font-size="9" text-anchor="end">${val}</text>`;
+    });
+
+    const tickIdxs = Array.from(new Set([0, Math.floor((dates.length - 1) / 3), Math.floor(((dates.length - 1) * 2) / 3), dates.length - 1]));
+    let xAxisSvg = '';
+    tickIdxs.forEach(i => {
+        const x = xAt(i).toFixed(1);
+        const lbl = (dates[i] || '').slice(5);
+        xAxisSvg += `<text x="${x}" y="${H - 6}" fill="#94a3b8" font-size="10" text-anchor="middle">${lbl}</text>`;
+    });
+
+    let linesSvg = '';
+    seriesValues.forEach((sv, sIdx) => {
+        const pts = sv.vals.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(' ');
+        linesSvg += `<polyline fill="none" stroke="${colors[sIdx]}" stroke-width="${sIdx === 0 ? 2.2 : 1.7}" stroke-linejoin="round" points="${pts}"/>`;
+    });
+
+    // 날짜별 호버 포인트 (마우스 오버 시 3개 지표 수치 툴팁)
+    let hitSvg = '';
+    const step = dates.length > 45 ? 2 : 1;
+    for (let i = 0; i < dates.length; i += step) {
+        const x = xAt(i).toFixed(1);
+        const tipLines = seriesValues.map(sv => `${sv.title}: ${sv.vals[i].toFixed(1)}`).join(' | ');
+        const mainY = yAt(seriesValues[0].vals[i]).toFixed(1);
+        hitSvg += `<circle cx="${x}" cy="${mainY}" r="3.5" fill="transparent" stroke="transparent"><title>${dates[i]} — ${escHtml(tipLines)}</title></circle>`;
+    }
+
+    badge.className = 'badge b-green';
+    badge.textContent = `🟢 최근 ${dates.length}일 (${dates[0].slice(5)} ~ ${dates[dates.length - 1].slice(5)})`;
+
+    const s0 = seriesValues[0];
+    const s2 = seriesValues[2];
+    const peakSummary = `
+        <span>🔥 <b>백종원</b> 최고 피크: <b style="color:var(--cyan);">${s0.peakDate}</b> (지수 ${s0.maxV.toFixed(1)})</span>
+        ${s2 ? `<span>🚨 <b>논란·고소·벌금</b> 피크: <b style="color:var(--red);">${s2.peakDate}</b> (지수 ${s2.maxV.toFixed(1)})</span>` : ''}
+        <span>최대 검색일 = 100 기준 상대지수</span>
+    `;
+
+    wrap.innerHTML = `
+        <div class="trend-svg-box">
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:160px; display:block;">
+                ${gridSvg}
+                ${linesSvg}
+                ${hitSvg}
+                ${xAxisSvg}
+            </svg>
+        </div>
+        <div class="trend-summary-row">${peakSummary}</div>`;
+}
+
+// 🗺️ 1·3개월 주요 동선 클러스터링 렌더링
+function renderStatusMovements() {
+    const qLow = activeKeywordFilter.toLowerCase();
+    const allMovs = STATUS_FEEDS.movements || [];
+
+    const inWindow = allMovs.filter(m => {
+        if (m.days_ago > activeStatusWindow) return false;
+        if (qLow) {
+            const hay = `${m.event || ''} ${m.title || ''} ${m.snippet || ''} ${m.press || ''}`.toLowerCase();
+            if (!hay.includes(qLow)) return false;
+        }
+        return true;
+    });
+
+    const regCounts = { ALL: inWindow.length, US: 0, SEA: 0, CN: 0, EU: 0, KR: 0 };
+    inWindow.forEach(m => { if (regCounts[m.region] !== undefined) regCounts[m.region]++; });
+
+    const regLabels = {
+        ALL: `전체 (${regCounts.ALL})`,
+        US: `🇺🇸미국 (${regCounts.US})`,
+        SEA: `🇹🇭동남아 (${regCounts.SEA})`,
+        CN: `🇨🇳중국 (${regCounts.CN})`,
+        EU: `🇪🇺유럽 (${regCounts.EU})`,
+        KR: `🇰🇷국내 (${regCounts.KR})`
+    };
+    document.querySelectorAll('#movementRegionTabs .tab-pill').forEach(btn => {
+        const r = btn.getAttribute('data-reg');
+        if (regLabels[r]) btn.textContent = regLabels[r];
+    });
+
+    const visible = inWindow.filter(m => activeMovementRegion === 'ALL' || m.region === activeMovementRegion);
+    document.getElementById('statusMovementBadge').textContent = `${visible.length}개 동선 (${activeStatusWindow}일)`;
+
+    document.getElementById('statusMovementList').innerHTML = visible.length ? visible.map(m => {
+        const extraTag = m.count > 1
+            ? `<span class="cluster-count-pill" title="${escHtml((m.press_list || []).join(', '))}">+${m.count - 1}건 보도 압축</span>`
+            : '';
+        const dayStr = m.days_ago === 0 ? '오늘' : `${m.days_ago}일 전`;
+        const pressTail = (m.press_list && m.press_list.length > 1)
+            ? `${m.press_list.slice(0, 3).join(' · ')} 외`
+            : m.press;
+        return `
+        <li class="feed-row movement-card reg-${escHtml(m.region)}">
+            <div class="meta-row">
+                <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                    <span class="badge b-topic" style="color:#e2e8f0;">${escHtml(m.event)}</span>
+                    ${extraTag}
+                    ${buildSourcePillHtml(m.sources)}
+                </div>
+                <div style="display:flex; align-items:center; gap:5px;">
+                    <span style="color:var(--amber); font-weight:700;">${escHtml(m.date_short)} (${dayStr})</span>
+                    <button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="openExternalReader('${escJsAttr(m.read_url || m.link)}', '${escJsAttr(m.title)}', '${escJsAttr(m.press)}', '${escJsAttr(m.date_short)}')">📖</button>
+                </div>
+            </div>
+            <a class="row-title" href="${escHtml(m.link)}" target="_blank">${escHtml(m.title)}</a>
+            ${m.snippet ? `<div class="news-snippet">${escHtml(m.snippet)}</div>` : ''}
+            <div style="font-size:0.72em; color:var(--muted); margin-top:4px;">📰 ${escHtml(pressTail)}</div>
+        </li>`;
+    }).join('') : `<li class="feed-row" style="color:var(--muted);">최근 ${activeStatusWindow}일 내 해당 지역 동선이 없습니다.</li>`;
+
+    return inWindow.length;
 }
 
 const STATUS_DC_REGEX = /근황|속보|목격|방문|출국|입국|둘루스|애틀랜타|조지아|미국|LA|엘에이|태국|방콕|상하이|청두|중국|인스타|라방|스트림|라이브|푸드트럭|팝업|미스터\s*파이크|파이크|한신포차|공항|실물|도착|현재|예정|취소/;
 
 function renderStatusRadar() {
     renderStatusTimeline();
+    renderNaverTrendChart();
+    const movCount = renderStatusMovements();
     const qLow = activeKeywordFilter.toLowerCase();
 
-    // 1) 골갤 1·2P 목격·속보·근황 자동 추출
+    // 골갤 1·2P 목격·속보·근황
     const allDc = [...DC_POSTS, ...DC_PAGE2_POSTS];
     const seenNo = new Set();
     const statusDc = [];
@@ -861,31 +1017,16 @@ function renderStatusRadar() {
             </li>`).join('')
         : "<li class='feed-row' style='color:var(--muted);'>해당 키워드의 골갤 근황·목격 글 없음</li>";
 
-    // 2) 미주 교민지 · 영문 동선 트래커
-    const ovItems = (STATUS_FEEDS.overseas || []).filter(it =>
-        !qLow || (it.title || '').toLowerCase().includes(qLow) || (it.snippet || '').toLowerCase().includes(qLow)
-    );
-    document.getElementById('statusOverseasBadge').textContent = `${ovItems.length}건`;
-    document.getElementById('statusOverseasList').innerHTML = ovItems.length
-        ? ovItems.map(it => `
-            <li class="feed-row">
-                <div class="meta-row">
-                    <span><b>${escHtml(it.press)}</b> · ${escHtml(it.date)}</span>
-                    <button class="btn btn-cyan" style="padding:1px 6px; font-size:0.71em;" onclick="openExternalReader('${escJsAttr(it.read_url || it.link)}', '${escJsAttr(it.title)}', '${escJsAttr(it.press)}', '${escJsAttr(it.date)}')">📖 본문</button>
-                </div>
-                <a class="row-title" href="${escHtml(it.link)}" target="_blank">${escHtml(it.title)}</a>
-                ${it.snippet ? `<div class="news-snippet">${escHtml(it.snippet)}</div>` : ''}
-            </li>`).join('')
-        : "<li class='feed-row' style='color:var(--muted);'>해외 동선 기사 없음</li>";
-
-    // 3) NCP 블로그 · 웹 · SNS 근황 스캐너
-    const snsItems = (STATUS_FEEDS.sns_web || []).filter(it =>
-        !qLow || (it.title || '').toLowerCase().includes(qLow) || (it.snippet || '').toLowerCase().includes(qLow)
-    );
-    document.getElementById('statusSnsBadge').textContent = `${snsItems.length}건`;
-    document.getElementById('statusSnsList').innerHTML = snsItems.length
-        ? snsItems.map(it => {
-            const bCls = it.type === '인스타/SNS' ? 'b-purple' : (it.type === '블로그' ? 'b-green' : 'b-gen');
+    // 카페 · 블로그 · SNS 목격 스캐너 (주식 분석글 서버단 필터링 완료)
+    const sightings = (STATUS_FEEDS.sightings || []).filter(it => {
+        if (it.days_ago !== null && it.days_ago !== undefined && it.days_ago > activeStatusWindow) return false;
+        if (qLow && !(it.title || '').toLowerCase().includes(qLow) && !(it.snippet || '').toLowerCase().includes(qLow)) return false;
+        return true;
+    });
+    document.getElementById('statusSnsBadge').textContent = `${sightings.length}건`;
+    document.getElementById('statusSnsList').innerHTML = sightings.length
+        ? sightings.map(it => {
+            const bCls = it.type === '카페' ? 'b-green' : (it.type === '인스타/SNS' ? 'b-purple' : (it.type === '블로그' ? 'b-pr' : 'b-gen'));
             return `
             <li class="feed-row">
                 <div class="meta-row">
@@ -897,10 +1038,10 @@ function renderStatusRadar() {
             </li>`;
         }).join('')
         : `<li class="feed-row" style="color:var(--muted); line-height:1.6;">
-            ${NEWS_API_META.has_key ? '최근 수집된 블로그·웹문서 근황이 없거나 NCP API에서 [블로그·웹문서] 권한 체크가 필요합니다.' : 'Vercel에 NCP NAVER API 키(뉴스·블로그·웹문서)를 등록하면 블로그 목격담과 SNS 웹 인덱스가 이곳에 실시간 수집됩니다.'}
+            최근 ${activeStatusWindow}일 내 수집된 카페·블로그 목격 글이 없습니다. 상단 기간을 <b>90일</b>로 전환하거나 NCP 앱에 [카페·블로그·웹문서] 권한이 체크되어 있는지 확인해 주세요.
            </li>`;
 
-    document.getElementById('navStatusCount').textContent = statusDc.length + ovItems.length;
+    document.getElementById('navStatusCount').textContent = `${movCount}건`;
 }
 
 // =============================================================================
@@ -1405,7 +1546,7 @@ function removeRadarKw(type, idx) { userRadarKw[type].splice(idx, 1); localStora
 function resetRadarDefault() { localStorage.removeItem(RADAR_STORAGE_KEY); userRadarKw = JSON.parse(JSON.stringify(DEFAULT_RADAR_KW)); renderRadarTags(); recomputeRadarKeywords(); }
 function copyAllPythonConfig() {
     const pyCode = "NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4);
-    navigator.clipboard.writeText(pyCode).then(() => alert("✅ V24 파이썬 설정 코드가 클립보드에 복사되었습니다!"));
+    navigator.clipboard.writeText(pyCode).then(() => alert("✅ V25 파이썬 설정 코드가 클립보드에 복사되었습니다!"));
 }
 function switchChart(url, btn) {
     document.getElementById('stockChartImg').src = url;
