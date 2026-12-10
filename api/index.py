@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
 # ==============================================================================
-# 🎯 [사용자 직접 관리 구역 1] 뉴스 논조 & 감시 라인 키워드 사전 (V29)
+# 🎯 [사용자 직접 관리 구역 1] 뉴스 논조 & 감시 라인 키워드 사전 (V30)
 # ==============================================================================
 NEWS_KEYWORDS = {
     "RISK": [
@@ -25,23 +25,27 @@ NEWS_KEYWORDS = {
         "눈물", "손절", "차단", "발각", "기만", "파묘", "지적", "급감", "실태", "문 닫",
         "타격", "순감소", "순감", "꺾였다", "청구포기", "패소", "원산지", "퇴출", "일침",
         "불똥", "악재", "가중", "무색", "위축", "흔들", "입틀막", "논란", "보복출점",
-        "본업 줄", "수익화 시계", "홍보보다"
+        "본업 줄", "수익화 시계", "홍보보다", "쪼그라든", "적자 장기화", "폐점 비율",
+        "성장 공식 흔들", "3강 체제 균열", "600억 증발", "동시 폐점"
     ],
     "SHIELD": [
         "최훈민", "최훈민의 심연", "Oh!쎈 이슈", "백종원을 죽이려는 사람들",
         "백종원 까기", "죽을 죄", "조직화된 음모론", "음모론", "피로도",
         "오너 리스크 해소", "리스크 완화", "과도한 마녀사냥", "마녀사냥",
-        "백종원 일냈다", "반등 열쇠", "적자 줄였다", "적자 축소", "손실 줄였다"
+        "백종원 일냈다", "반등 열쇠", "적자 줄였다", "적자 축소", "손실 줄였다",
+        "억까", "묻지마 비방", "묻지마 비난", "노력하는 모습", "박수 필요",
+        "피해는 점주", "2차 피해 우려", "황재용", "이지완", "김현정"
     ],
     "PR": [
         "샌드박스", "크리에이터", "파삭", "양념육", "CP그룹", "태국", "동남아", "원맨쇼",
         "흑백요리사3", "심사위원", "녹화 완료", "푸드트럭", "불고기피자", "K피자", "TBK 소스",
         "불티", "1000잔", "우녹스", "맞손", "파트너십", "데이터화", "맛 표준화", "탑재",
         "투트랙", "통했다", "대박", "웨이팅", "출시", "할인", "후원", "기부", "성황",
-        "인기", "호평", "소유진", "내조", "응원", "쏜다", "열풍", "돌파", "오픈", "공략",
+        "인기", "호평", "소유진 내조", "내조", "응원", "쏜다", "열풍", "돌파", "오픈", "공략",
         "프로모션", "파격딜", "이벤트", "특가", "상생", "협약", "MOU", "선보", "강화",
         "확대", "진출", "개최", "성료", "승부수", "성공", "뚫는다", "유통망", "블루오션",
-        "완판", "일일 배달", "라이더 변신", "통영굴짬뽕", "연착륙", "미니언즈", "들썩"
+        "완판", "일일 배달", "라이더 변신", "통영굴짬뽕", "연착륙", "미니언즈", "들썩",
+        "인구소멸", "K-로컬", "ESG", "씨앗호떡", "계란빵"
     ],
     "SPAM": [
         "카지노", "토토", "바카라", "첫충", "슬롯", "파워볼", "홀덤", "배팅"
@@ -60,7 +64,8 @@ RADAR_KEYWORDS = {
         "적자수렁", "반토막", "종토방", "변호사X", "모욕산업", "국감", "축제", "폐점", "판결",
         "안성재", "혐의", "연돈", "오너", "빽다방", "홍콩반점", "연돈볼카츠", "새마을식당",
         "골목식당", "오너리스크", "소유진", "김재환", "오재나", "탐코", "상하이", "청두",
-        "태국", "예산", "LA", "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크"
+        "태국", "예산", "LA", "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크",
+        "인구소멸", "국민청원", "이연복"
     ],
     "STOP": [
         "단독", "포토", "칼럼", "데스크칼럼", "인터뷰", "기획", "속보", "신고", "직원", "일반",
@@ -101,9 +106,9 @@ DOMAIN_PRESS_MAP = {
     'chosun.com': '조선일보', 'biz.chosun.com': '조선비즈', 'weekly.chosun.com': '주간조선',
     'osen.co.kr': 'OSEN', 'imaeil.com': '매일신문', 'hani.co.kr': '한겨레',
     'khan.co.kr': '경향신문', 'sports.khan.co.kr': '스포츠경향', 'heraldcorp.com': '헤럴드경제',
-    'zdnet.co.kr': '지디넷코리아', 'munhwa.com': '문화일보', 'kyeonggi.com': '경기일보',
-    'sbs.co.kr': 'SBS', 'imbc.com': 'MBC', 'kbs.co.kr': 'KBS', 'jtbc.co.kr': 'JTBC',
-    'ytn.co.kr': 'YTN', 'donga.com': '동아일보', 'weekly.donga.com': '주간동아',
+    'heraldmuse.com': '헤럴드뮤즈', 'zdnet.co.kr': '지디넷코리아', 'munhwa.com': '문화일보',
+    'kyeonggi.com': '경기일보', 'sbs.co.kr': 'SBS', 'imbc.com': 'MBC', 'kbs.co.kr': 'KBS',
+    'jtbc.co.kr': 'JTBC', 'ytn.co.kr': 'YTN', 'donga.com': '동아일보', 'weekly.donga.com': '주간동아',
     'joongang.co.kr': '중앙일보', 'fnnews.com': '파이낸셜뉴스', 'asiae.co.kr': '아시아경제',
     'etoday.co.kr': '이투데이', 'newspim.com': '뉴스핌', 'dealsite.co.kr': '딜사이트',
     'topstarnews.net': '톱스타뉴스', 'xportsnews.com': '엑스포츠뉴스', 'tvreport.co.kr': 'TV리포트',
@@ -117,17 +122,25 @@ DOMAIN_PRESS_MAP = {
     'speconomy.com': '스페셜타임스', 'bntnews.co.kr': 'bnt뉴스', 'tjb.co.kr': 'TJB',
     'pointdaily.co.kr': '포인트데일리', 'autodaily.co.kr': '엠투데이', 'm-today.co.kr': '엠투데이',
     'finomy.com': '현대경제신문', 'businessplus.kr': '비즈니스플러스', 'sidae.com': '시대일보',
-    'econoco.kr': '이코노코', 'insight.co.kr': '인사이트', 'insightkorea.co.kr': '인사이트코리아',
-    'dailian.co.kr': '데일리안', 'cstimes.com': '컨슈머타임스', 'discoverynews.kr': '디스커버리뉴스',
-    'gokorea.kr': '공감신문', 'weeklytoday.com': '위클리오늘', 'weekly.cnbnews.com': 'CNB저널',
-    'weekly.hankooki.com': '주간한국', 'ppss.kr': 'ㅍㅍㅅㅅ', 'inews24.com': '아이뉴스24',
-    'maxmovie.com': '맥스무비', 'newstap.co.kr': '뉴스탭', 'mydaily.co.kr': '마이데일리',
-    'ddaily.co.kr': '디지털데일리', 'youthdaily.co.kr': '청년일보', 'spotvnews.co.kr': 'SPOTV NEWS',
-    'lawissue.co.kr': '로이슈', 'daily.hankooki.com': '데일리한국', 'jnilbo.com': '전남일보',
-    'biztribune.co.kr': '비즈트리뷴', 'newsworks.co.kr': '뉴스웍스', 'joongdo.co.kr': '중도일보',
-    'segye.com': '세계일보', 'seoul.co.kr': '서울신문', 'sportsseoul.com': '스포츠서울',
-    'bizwatch.co.kr': '비즈워치', 'famtimes.co.kr': '팸타임스', 'starnewskorea.com': '스타뉴스',
-    'koreadaily.com': '미주중앙일보', 'koreatimes.com': '미주한국일보', 'atlantachosun.com': '애틀랜타조선'
+    'econoco.kr': '이코노코', 'econonews.co.kr': '이코노뉴스', 'insight.co.kr': '인사이트',
+    'insightkorea.co.kr': '인사이트코리아', 'dailian.co.kr': '데일리안', 'cstimes.com': '컨슈머타임스',
+    'discoverynews.kr': '디스커버리뉴스', 'gokorea.kr': '공감신문', 'weeklytoday.com': '위클리오늘',
+    'weekly.cnbnews.com': 'CNB저널', 'weekly.hankooki.com': '주간한국', 'ppss.kr': 'ㅍㅍㅅㅅ',
+    'inews24.com': '아이뉴스24', 'maxmovie.com': '맥스무비', 'newstap.co.kr': '뉴스탭',
+    'mydaily.co.kr': '마이데일리', 'ddaily.co.kr': '디지털데일리', 'youthdaily.co.kr': '청년일보',
+    'spotvnews.co.kr': 'SPOTV NEWS', 'lawissue.co.kr': '로이슈', 'daily.hankooki.com': '데일리한국',
+    'jnilbo.com': '전남일보', 'biztribune.co.kr': '비즈트리뷴', 'newsworks.co.kr': '뉴스웍스',
+    'joongdo.co.kr': '중도일보', 'segye.com': '세계일보', 'seoul.co.kr': '서울신문',
+    'sportsseoul.com': '스포츠서울', 'bizwatch.co.kr': '비즈워치', 'famtimes.co.kr': '팸타임스',
+    'starnewskorea.com': '스타뉴스', 'koreadaily.com': '미주중앙일보', 'koreatimes.com': '미주한국일보',
+    'atlantachosun.com': '애틀랜타조선',
+    # V30 추가 매핑 (비즈월드 중복 해소 및 영문 도메인 한글화)
+    'bizwnews.com': '비즈월드', 'newsway.co.kr': '뉴스웨이', 'tf.co.kr': '더팩트',
+    'economist.co.kr': '이코노미스트', 'kdfnews.com': '한국면세뉴스', 'ekn.kr': '에너지경제',
+    'beyondpost.co.kr': '비욘드포스트', 'srtimes.kr': 'SR타임스', 'joongangenews.com': '중앙이코노미뉴스',
+    'gpkorea.com': '지피코리아', 'sisafocus.co.kr': '시사포커스', 'megaeconomy.co.kr': '메가경제',
+    'mediawatch.kr': '미디어워치', 'tenasia.co.kr': '텐아시아', 'tenasia.hankyung.com': '텐아시아',
+    'mediaus.co.kr': '미디어스', 'tvchosun.com': 'TV조선', 'ifm.kr': '경인방송'
 }
 
 def load_asset(filename):
@@ -178,8 +191,9 @@ def parse_pubdate_to_kst(pub_str):
         return str(pub_str)[:16], 0
 
 def normalize_dedup_title(title):
-    t = re.sub(r'^(영상|포토|속보|단독|\[[^\]]+\])\s*', '', str(title or '').strip())
-    return re.sub(r'[^가-힣a-zA-Z0-9]', '', t).lower()[:24]
+    # V30: 대괄호 말머리·말줄임표 차이로 같은 기사(예: 비즈월드)가 2건 갈라지는 문제 방지
+    t = re.sub(r'^(\[[^\]]+\]|영상|포토|속보|단독)\s*', '', str(title or '').strip())
+    return re.sub(r'[^가-힣a-zA-Z0-9]', '', t).lower()[:20]
 
 # --- 1. 디시인사이드 골목식당 갤러리 개념글 (1·2페이지 전체 수집) ---
 def fetch_dc_page(page_num=1):
@@ -232,7 +246,7 @@ def get_dc_best_posts_with_page2():
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
     return p1, p2_meta, p2
 
-# --- 2. 하이브리드 뉴스 수집 ---
+# --- 2. V30 하이브리드 뉴스 수집 (단독 더본코리아 · ESG · 폐점 보강) ---
 def naver_api_hub_get(endpoint, params):
     if not (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET):
         return None
@@ -255,7 +269,7 @@ def clean_press_suffix(title, press):
         suffix = f" - {p}"
         while t.endswith(suffix):
             t = t[:-len(suffix)].strip()
-    return re.sub(r'\s+-\s+(머니투데이|연합뉴스|뉴시스|뉴스1|한국경제|매일경제|서울경제|이데일리|헤럴드경제|지디넷코리아|OSEN|매일신문)$', '', t).strip()
+    return re.sub(r'\s+-\s+(머니투데이|연합뉴스|뉴시스|뉴스1|한국경제|매일경제|서울경제|이데일리|헤럴드경제|지디넷코리아|OSEN|매일신문|비즈월드|더팩트|이코노미스트|뉴스웨이)$', '', t).strip()
 
 def clean_snippet_text(raw_snip, title, press):
     s = strip_html_tags(raw_snip)
@@ -326,18 +340,21 @@ def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko', limit=32):
 def get_latest_news():
     has_naver_key = bool(NAVER_CLIENT_ID and NAVER_CLIENT_SECRET)
     pooled, naver_ok_count = [], 0
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=12) as ex:
         futs = []
         if has_naver_key:
-            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 더본코리아", 35, 'date')))
-            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 벌금", 25, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 더본코리아", 30, 'date')))
+            # V30 추가: 제목에 '백종원' 없이 '더본코리아'만 있는 ESG·실적·폐점 기획 기사 포착
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아", 30, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 벌금", 20, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 고소", 20, 'date')))
-            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 까기", 15, 'date')))
-            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 가맹점", 20, 'date')))
-            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 샌드박스", 20, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 억까 비방", 15, 'date')))
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "빽다방 폐점 가맹점", 20, 'date')))
         futs.append(('B', ex.submit(fetch_bing_rss_query, "백종원 더본코리아")))
+        futs.append(('B', ex.submit(fetch_bing_rss_query, "더본코리아 ESG 상생 폐점")))
         futs.append(('G', ex.submit(fetch_google_rss_query, "백종원 OR 더본코리아 OR 빽다방 OR 흑백요리사3 when:7d")))
-        futs.append(('G', ex.submit(fetch_google_rss_query, "(백종원 OR 더본코리아) (벌금형 OR 과징금 OR 위반 OR 고소 OR 최훈민 OR OSEN OR 까기 OR 둘루스) when:14d")))
+        futs.append(('G', ex.submit(fetch_google_rss_query, "더본코리아 (ESG OR 상생 OR 인구소멸 OR 지역개발 OR 빽다방 OR 폐점 OR 적자) when:7d")))
+        futs.append(('G', ex.submit(fetch_google_rss_query, "(백종원 OR 더본코리아) (벌금형 OR 과징금 OR 위반 OR 고소 OR 억까 OR 묻지마 OR 최훈민 OR OSEN OR 청원) when:14d")))
         for src_tag, f in futs:
             res_list = f.result()
             if src_tag == 'N': naver_ok_count += len(res_list)
@@ -363,7 +380,7 @@ def get_latest_news():
             if item.get('_ts', 0) > ex_item.get('_ts', 0):
                 ex_item['_ts'], ex_item['date'] = item['_ts'], item['date']
 
-    merged = sorted(dedup.values(), key=lambda x: x.get('_ts', 0), reverse=True)[:65]
+    merged = sorted(dedup.values(), key=lambda x: x.get('_ts', 0), reverse=True)[:70]
     if not merged:
         merged = [{'title': '뉴스 로딩 실패', 'pure_title': '뉴스 로딩 실패', 'press': '-', 'link': '#', 'read_url': '#', 'date': '-', 'snippet': '', 'sources': []}]
     return merged, {'has_key': has_naver_key, 'naver_active': naver_ok_count > 0, 'naver_count': naver_ok_count}
@@ -373,7 +390,7 @@ MOVEMENT_EVENT_RULES = [
     ('KR',  '🇰🇷 국내 빽보이피자 일일배달', '🇰🇷 국내배달',   r'일일\s*배달|일일\s*라이더|라이더\s*변신|직접\s*피자\s*배달|피자\s*배달\s*알바|가맹점\s*배달\s*지원'),
     ('KR',  '🇰🇷 샌드박스 MOU 체결',        '🇰🇷 샌드박스',   r'샌드박스|파삭|먹거리×크리에이터|크리에이터.*(MOU|협약|협업|맞손|식품)'),
     ('US',  '🇺🇸 조지아 둘루스 한신포차',   '🇺🇸 둘루스',     r'둘루스|애틀랜타|조지아|한신포차.*(미국|방문|취소|보복)|Hanshin\s*Pocha'),
-    ('US',  '🇺🇸 미국 LA 푸드트럭·피자',    '🇺🇸 LA피자',     r'(미국|LA|美|로스앤젤레스).*(푸드트럭|피자|빽보이)|푸드트럭.*(LA|미국|불고기|피자)|Bulgogi\s*Pizza|Food\s*Truck|K피자'),
+    ('US',  '🇺🇸 미국 LA 푸드트럭·피자',    '🇺🇸 LA피자',     r'(미국|LA|美|로스앤젤레스).*(푸드트럭|피자|빽보이)|푸드트럭.*(LA|미국|불고기|피자)|Bulgogi\s*Pizza|Food\s*Truck|K피자|K-피자'),
     ('SEA', '🇹🇭 태국 방콕 CP그룹·시연',    '🇹🇭 방콕',       r'태국|방콕|CP그룹|엑스트라\s*클럽|동남아.*(공략|진출|유통|식탁)|싱가포르'),
     ('CN',  '🇨🇳 중국 상하이·청두 매장',    '🇨🇳 상하이·청두', r'상하이|청두|광저우|중국.*(매장|빽다방|1000잔|진출|출점|방문|출장)|中\s*진출'),
     ('TW',  '🇹🇼 대만 포착·빽다방 진출',    '🇹🇼 대만',       r'대만|타이베이'),
@@ -390,7 +407,7 @@ MOVEMENT_EVENT_RULES = [
 MOVEMENT_NOISE_RE = re.compile(
     r'Bashing|Online\s*Community\s*Meme|죽이려는\s*사람들|백종원\s*까기|죽을\s*죄|음모론|모욕죄|무더기\s*고소|'
     r'벌금\s*1400|벌금형\s*확정|개인정보\s*유출|적자\s*수렁|가맹점\s*\d+곳|허위광고|불기소|재판행|송치|'
-    r'원산지.*위반|국내.*휘청|베트남산.*새우|자연산\s*새우|중국산\s*메주|홍보보다\s*식자재|본업\s*줄었',
+    r'원산지.*위반|국내.*휘청|베트남산.*새우|자연산\s*새우|중국산\s*메주|홍보보다\s*식자재|본업\s*줄었|억까|묻지마',
     re.IGNORECASE
 )
 
@@ -714,7 +731,7 @@ def get_stock_and_disclosures(ticker_code="475560"):
     stock_info['disclosures'] = disclosures
     return stock_info
 
-# --- 4. 📺 유튜브 12R 수집 엔진 (+ V29 Mr. Story 실물리뷰 & 실시간 댓글 밀도 API) ---
+# --- 4. 📺 유튜브 12R 수집 엔진 (Mr. Story 롱폼+쇼츠 통합 & 실시간 댓글 밀도 API) ---
 YOUTUBE_CHANNELS = [
     {"key": "OZN", "name": "김재환의 오재나", "group": "CRITIC", "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["오재나", "studio_OZN"], "search_query": "김재환의 오재나 백종원", "fallback": [{"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "500,000회", "is_short": False}]},
     {"key": "MRSTORY", "name": "Mr. Story (더본 실물리뷰)", "group": "CRITIC", "handle": "https://www.youtube.com/watch?v=VxPzx3w7q_0", "id": "", "sample_vid": "VxPzx3w7q_0", "mode": "ALL_LATEST", "max_videos": 10, "owner_keywords": ["Mr. Story"], "search_query": "Mr. Story 백종원 더본코리아", "fallback": [
@@ -726,7 +743,7 @@ YOUTUBE_CHANNELS = [
     {"key": "TAMKO", "name": "탐코 : 탐욕의 코리아", "group": "CRITIC", "handle": "https://www.youtube.com/@tamkorea", "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "LbNF4wQJ9sk", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["탐코", "탐욕의 코리아", "tamkorea"], "search_query": "탐코 탐욕의 코리아 백종원", "fallback": [{"vid": "LbNF4wQJ9sk", "title": "숫자가 가리키는 백종원의 종말", "date": "2026-11-03", "views": "19,201회", "is_short": False}]},
     {"key": "SILLOK", "name": "조선연예실록", "group": "CRITIC", "handle": "https://www.youtube.com/@tvsillok", "id": "", "sample_vid": "k5djjpipVbE", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["조선연예실록", "tvsillok"], "search_query": "조선연예실록 백종원", "fallback": [{"vid": "k5djjpipVbE", "title": "믿었던 빽다방마저 배신하려나?", "date": "2026-11-16", "views": "71,970회", "is_short": False}]},
     {"key": "PAIK", "name": "백종원 본채널", "group": "OFFICIAL", "handle": "https://www.youtube.com/@paik_jongwon", "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "HYoWo_YLJgU", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["백종원", "PAIK JONG WON"], "search_query": "백종원 PAIK JONG WON", "fallback": [{"vid": "HYoWo_YLJgU", "title": "미국에서 피자를 팔아봤는데 일이 커졌습니다", "date": "2026-12-03", "views": "119,004회", "is_short": False}]},
-    {"key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "search_query": "\"Mr. Paik\" Pizza Bulgogi", "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "923회", "is_short": True}]},
+    {"key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M", "mode": "ALL_LATEST", "max_videos": 6, "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "search_query": "\"Mr. Paik\" Pizza Bulgogi", "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "923회", "is_short": True}]},
     {"key": "TBK", "name": "TBK (글로벌소스)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@TBK_theborn", "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["TBK"], "search_query": "TBK 더본코리아 소스", "fallback": [{"vid": "joHpz7hNmEM", "title": "미국에서도 그 맛 그대로, K-부대찌개 초간단 레시피", "date": "2026-06-25", "views": "14,363회", "is_short": False}]},
     {"key": "TASTY", "name": "더본 테이스티", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_tasty", "id": "", "sample_vid": "gazC1wTYt3k", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본 테이스티", "더본테이스티", "theborn_tasty"], "search_query": "\"더본 테이스티\"", "fallback": [{"vid": "gazC1wTYt3k", "title": "침샘 폭발 주의! 대구의 맛, 막창짬뽕 화보 영상 🎬", "date": "2026-10-20", "views": "111,825회", "is_short": False}]},
     {"key": "NOW", "name": "더본 NOW", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_now", "id": "", "sample_vid": "nY3ibLP2xbo", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본NOW", "더본 NOW", "theborn_now"], "search_query": "\"더본NOW\"", "fallback": [{"vid": "nY3ibLP2xbo", "title": "바비큐부터 아이스크림까지 무료?!🔥 창녕 산토끼밥상의 특별한 여름", "date": "2026-10-05", "views": "650회", "is_short": False}]}
@@ -790,7 +807,6 @@ def deduplicate_and_sort_videos(videos, max_count=4, reject_older_than_months=18
 
 def resolve_exact_channel_id(ch):
     if ch.get('id') and ch['id'].startswith('UC'): return ch['id']
-    # 1) 핸들 URL로 해석 시도
     if '/@' in ch.get('handle', '') or '/channel/' in ch.get('handle', ''):
         try:
             res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": ch['handle']}, headers=COMMON_HEADERS, timeout=2.8)
@@ -798,7 +814,6 @@ def resolve_exact_channel_id(ch):
                 cid = res.json().get('endpoint', {}).get('browseEndpoint', {}).get('browseId', '')
                 if cid.startswith('UC'): ch['id'] = cid; return cid
         except Exception: pass
-    # 2) V29: sample_vid에서 oEmbed + InnerTube player API로 정확한 채널 ID 및 핸들 자동 추출
     sv = ch.get('sample_vid', '')
     if sv:
         try:
@@ -818,8 +833,7 @@ def resolve_exact_channel_id(ch):
                 cid = pr.json().get('videoDetails', {}).get('channelId', '')
                 if cid.startswith('UC'):
                     ch['id'] = cid
-                    if 'watch?v=' in ch.get('handle', ''):
-                        ch['handle'] = f"https://www.youtube.com/channel/{cid}"
+                    if 'watch?v=' in ch.get('handle', ''): ch['handle'] = f"https://www.youtube.com/channel/{cid}"
                     return cid
         except Exception: pass
     return ""
@@ -936,21 +950,12 @@ def fetch_ryd_stats(vid):
     except Exception: pass
     return vid, {'ok': False, 'likes': 0, 'dislikes': 0, 'rawLikes': 0, 'rawDislikes': 0, 'rating': 0, 'viewCount': 0}
 
-# --- 4-B. 💬 V29 실시간 유튜브 댓글 수 수집 (InnerTube /next 비동기 엔드포인트용) ---
 def fetch_single_video_comment_count(vid):
     try:
-        res = requests.post(
-            "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
-            json={"context": INNERTUBE_CONTEXT, "videoId": vid},
-            headers=COMMON_HEADERS,
-            timeout=3.0
-        )
-        if res.status_code != 200:
-            return vid, {'ok': False, 'comments': 0, 'raw': ''}
+        res = requests.post("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "videoId": vid}, headers=COMMON_HEADERS, timeout=3.0)
+        if res.status_code != 200: return vid, {'ok': False, 'comments': 0, 'raw': ''}
         data = res.json()
-        found_raw = ""
-        disabled = False
-
+        found_raw, disabled = "", False
         def walk(obj):
             nonlocal found_raw, disabled
             if found_raw: return
@@ -968,25 +973,20 @@ def fetch_single_video_comment_count(vid):
                 if 'messageRenderer' in obj:
                     mr = obj['messageRenderer'].get('text', {})
                     mt = mr.get('simpleText', '') or "".join(r.get('text', '') for r in mr.get('runs', []))
-                    if '사용 중지' in mt or 'turned off' in mt.lower():
-                        disabled = True
+                    if '사용 중지' in mt or 'turned off' in mt.lower(): disabled = True
                 for v in obj.values(): walk(v)
             elif isinstance(obj, list):
                 for it in obj: walk(it)
-
         walk(data)
-        if found_raw:
-            return vid, {'ok': True, 'comments': parse_view_count_int(found_raw), 'raw': found_raw, 'disabled': False}
-        if disabled:
-            return vid, {'ok': True, 'comments': 0, 'raw': '댓글중지', 'disabled': True}
-    except Exception:
-        pass
+        if found_raw: return vid, {'ok': True, 'comments': parse_view_count_int(found_raw), 'raw': found_raw, 'disabled': False}
+        if disabled: return vid, {'ok': True, 'comments': 0, 'raw': '댓글중지', 'disabled': True}
+    except Exception: pass
     return vid, {'ok': False, 'comments': 0, 'raw': '', 'disabled': False}
 
 def fetch_youtube_hot_search():
     videos, seen_vids = [], set()
     try:
-        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 벌금형 모욕죄", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.2)
+        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 벌금형 모욕죄 흑백요리사3", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.2)
         if res.status_code == 200:
             def walk(obj):
                 if len(videos) >= 24: return
@@ -1011,7 +1011,7 @@ def fetch_youtube_hot_search():
     except Exception: pass
     return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
 
-# --- 5. V29 HTML 조립 ---
+# --- 5. V30 HTML 조립 ---
 def generate_html_string():
     with ThreadPoolExecutor(max_workers=14) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
@@ -1072,7 +1072,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V29</title>
+    <title>THEBORN OSINT COMMAND · V30</title>
     <style>{css_code}</style>
 </head>
 <body>
@@ -1087,7 +1087,7 @@ def generate_html_string():
                 </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V29 · MISSION MAP</div>
+            <div class="brand-ver">OSINT PRO V30 · FULL INTEL</div>
         </div>
 
         <nav class="nav-menu">
@@ -1222,12 +1222,12 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 2: 📰 하이브리드 뉴스 인텔리전스 데스크 -->
+            <!-- VIEW 2: 📰 V30 하이브리드 뉴스 인텔리전스 데스크 -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
                     <div class="panel-head" style="margin-bottom:10px;">
                         <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
-                            <span class="panel-title">📰 V29 하이브리드 뉴스 데스크</span>
+                            <span class="panel-title">📰 V30 하이브리드 뉴스 데스크</span>
                             {api_badge_html}
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1275,7 +1275,7 @@ def generate_html_string():
                             </div>
                             <div>
                                 <div style="font-size:0.78em; color:var(--purple); font-weight:700; margin-bottom:5px;">🎭 쉴드·물타기 감시 라인</div>
-                                <div class="kw-input-row"><input type="text" id="inputShieldKw" class="kw-input" placeholder="예: 최훈민, Oh!쎈 이슈, 음모론" onkeydown="if(event.key==='Enter') addNewsKw('SHIELD')"><button class="btn btn-purple" onclick="addNewsKw('SHIELD')">+</button></div>
+                                <div class="kw-input-row"><input type="text" id="inputShieldKw" class="kw-input" placeholder="예: 억까, 묻지마 비방, 최훈민" onkeydown="if(event.key==='Enter') addNewsKw('SHIELD')"><button class="btn btn-purple" onclick="addNewsKw('SHIELD')">+</button></div>
                                 <div id="tagsShield" class="kw-tag-wrap"></div>
                             </div>
                             <div>
@@ -1331,7 +1331,7 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 3: 🥊 유튜브 12-ROUND FIGHT NIGHT (+ R6 유령 조회수 판독기 & Mr. Story) -->
+            <!-- VIEW 3: 🥊 유튜브 12-ROUND FIGHT NIGHT -->
             <section id="view-youtube" class="view-section">
                 <div class="fight-arena">
                     <div class="fight-topbar">
@@ -1382,7 +1382,7 @@ def generate_html_string():
                 </div>
                 <div class="panel" style="margin-bottom:14px; padding:10px 16px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                        <span style="font-size:0.88em; font-weight:700; color:var(--sub);">📺 채널별 컴팩트 라이브 피드 (오재나·백종원 12편 / Mr. Story 실물리뷰 6편 / 서브 4편)</span>
+                        <span style="font-size:0.88em; font-weight:700; color:var(--sub);">📺 채널별 컴팩트 라이브 피드 (오재나·백종원 12편 / Mr. Story 10편 / 서브 4~6편)</span>
                         <div class="tab-pills">
                             <button class="tab-pill active" onclick="switchYtArenaMode('VERSUS', this)">⚔️ 비판 vs 공식 2분할</button>
                             <button class="tab-pill" onclick="switchYtArenaMode('SEARCH', this)">🔥 전체 유튜브 최신 검색</button>
@@ -1471,7 +1471,7 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 6: ✈️ V29 글로벌 항공 레이더 & 비주얼 발자취 캘린더 (app.js가 동적 구성) -->
+            <!-- VIEW 6: ✈️ V30 글로벌 항공 레이더 & 미션 캘린더 (app.js 동적 구성) -->
             <section id="view-status" class="view-section"></section>
         </div>
     </div>
@@ -1524,4 +1524,4 @@ class handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
         f.write(generate_html_string())
-    print("✅ theborn_dashboard.html V29 생성 완료!")
+    print("✅ theborn_dashboard.html V30 생성 완료!")
