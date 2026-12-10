@@ -1,6 +1,6 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V29
-// (Flight Radar Map + Passport Stamps + Visual Calendar + 6R Ghost View Detector + Mr. Story)
+// THEBORN OSINT COMMAND · V30
+// (Fixed News Classifier + LA Food Truck KST Pins + 2027-01 Calendar + 6R Ghost Detector)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
@@ -12,7 +12,7 @@ const STATUS_FEEDS = BOOT_DATA.statusFeeds || { movements: [], sightings: [], tr
 const YT_CHANNELS = BOOT_DATA.ytChannels || [];
 const YT_SEARCH = BOOT_DATA.ytSearch || [];
 const RYD_DATA = BOOT_DATA.rydData || {};
-const YT_COMMENTS = {}; // 비동기 실시간 댓글 수 캐시 (vid -> { ok, comments, raw, disabled })
+const YT_COMMENTS = {};
 const DEFAULT_NEWS_KW = BOOT_DATA.defaultNewsKw || { RISK: [], SHIELD: [], PR: [], SPAM: [] };
 const DEFAULT_RADAR_KW = BOOT_DATA.defaultRadarKw || { BOOST: [], STOP: [] };
 const RAW_TITLES = BOOT_DATA.rawTitles || [];
@@ -36,18 +36,18 @@ let activeReaderIdx = null;
 let activeKeywordFilter = '';
 let activeForensicCat = 'ALL';
 
-// V29 항공 레이더 · 여권 스탬프 · 비주얼 캘린더 상태
+// 캘린더 · 항공 레이더 상태
 const NOW_LOCAL = new Date();
 let calYear = NOW_LOCAL.getFullYear();
 let calMonth = NOW_LOCAL.getMonth() + 1;
 let statusViewMode = 'MONTH'; // 'MONTH' | 'QUARTER' | 'TIMELINE'
 let activeCalSource = 'ALL';  // 'ALL' | 'PIN' | 'PRESS' | 'YT'
 let activeCalRegion = 'ALL';  // 'ALL' | 'US' | 'KR' | 'CN' | 'JP' | 'SEA' | 'TW' | 'EU' | 'CA'
-let selectedCalDate = '';     // 'YYYY-MM-DD'
-let activeExtraPanel = '';    // '' | 'DC' | 'SNS' | 'TREND' | 'LAUNCHER'
+let selectedCalDate = '';
+let activeExtraPanel = '';
 let activeTimelineDays = 90;
 
-// V29 유튜브 전장 + Mr. Story 필터 상태
+// 유튜브 전장 + Mr. Story 필터 상태
 let currentOverviewYtGroup = 'CRITIC';
 let battleScope = 'BAEK_ONLY';
 let chartMetric = 'VIEWS'; // 'VIEWS' | 'RYD' | 'COMMENTS'
@@ -68,7 +68,7 @@ function loadStored(key, fallbackObj) {
     return JSON.parse(JSON.stringify(fallbackObj));
 }
 
-// 뉴스·레이더 사전 마이그레이션
+// V30 뉴스·레이더 사전 마이그레이션 (단독 '소유진' PR 제거 + 최신 쉴드·리스크·ESG 보강)
 let userNewsKw = loadStored(NEWS_STORAGE_KEY, DEFAULT_NEWS_KW);
 if (!Array.isArray(userNewsKw.RISK)) userNewsKw.RISK = [...(DEFAULT_NEWS_KW.RISK || [])];
 if (!Array.isArray(userNewsKw.SHIELD)) userNewsKw.SHIELD = [...(DEFAULT_NEWS_KW.SHIELD || [])];
@@ -76,20 +76,32 @@ if (!Array.isArray(userNewsKw.PR)) userNewsKw.PR = [...(DEFAULT_NEWS_KW.PR || []
 if (!Array.isArray(userNewsKw.SPAM)) userNewsKw.SPAM = [...(DEFAULT_NEWS_KW.SPAM || [])];
 
 userNewsKw.SHIELD = userNewsKw.SHIELD.filter(w => w !== '억지 민원');
-['벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막', '보복출점', '본업 줄', '수익화 시계', '홍보보다'].forEach(k => {
-    if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k);
-});
-['최훈민', '최훈민의 심연', 'Oh!쎈 이슈', '백종원을 죽이려는 사람들', '백종원 까기', '죽을 죄', '음모론', '피로도'].forEach(k => {
-    if (!userNewsKw.SHIELD.includes(k)) userNewsKw.SHIELD.unshift(k);
-});
-['푸드트럭', '불고기피자', 'K피자', 'TBK 소스', '샌드박스', '미니언즈', '들썩'].forEach(k => {
-    if (!userNewsKw.PR.includes(k)) userNewsKw.PR.unshift(k);
-});
+userNewsKw.PR = userNewsKw.PR.filter(w => w !== '소유진');
+
+[
+    '벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막', '보복출점',
+    '본업 줄', '수익화 시계', '홍보보다', '쪼그라든', '적자 장기화', '폐점 비율',
+    '성장 공식 흔들', '3강 체제 균열', '600억 증발', '동시 폐점'
+].forEach(k => { if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k); });
+
+[
+    '최훈민', '최훈민의 심연', 'Oh!쎈 이슈', '백종원을 죽이려는 사람들',
+    '백종원 까기', '죽을 죄', '음모론', '피로도',
+    '억까', '묻지마 비방', '묻지마 비난', '노력하는 모습', '박수 필요',
+    '피해는 점주', '2차 피해 우려', '황재용', '이지완', '김현정'
+].forEach(k => { if (!userNewsKw.SHIELD.includes(k)) userNewsKw.SHIELD.unshift(k); });
+
+[
+    '푸드트럭', '불고기피자', 'K피자', 'TBK 소스', '샌드박스', '미니언즈', '들썩',
+    '인구소멸', 'K-로컬', 'ESG', '씨앗호떡', '계란빵', '소유진 내조'
+].forEach(k => { if (!userNewsKw.PR.includes(k)) userNewsKw.PR.unshift(k); });
+
 localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
 
 let userRadarKw = loadStored(RADAR_STORAGE_KEY, DEFAULT_RADAR_KW);
 if (!Array.isArray(userRadarKw.BOOST)) userRadarKw.BOOST = [...(DEFAULT_RADAR_KW.BOOST || [])];
 if (!Array.isArray(userRadarKw.STOP)) userRadarKw.STOP = [...(DEFAULT_RADAR_KW.STOP || [])];
+['인구소멸', '국민청원', '이연복'].forEach(bw => { if (!userRadarKw.BOOST.includes(bw)) userRadarKw.BOOST.unshift(bw); });
 ['la서', '현지', '운영', '굽는다', '식품사업', '직접', '도전', '검증', '공략', '활용'].forEach(sw => {
     if (!userRadarKw.STOP.includes(sw)) userRadarKw.STOP.unshift(sw);
 });
@@ -252,44 +264,59 @@ function checkLastVisitStock() {
 }
 
 // =============================================================================
-// 📰 하이브리드 뉴스 인텔리전스 데스크
+// 📰 V30 하이브리드 뉴스 인텔리전스 데스크 (오분류 3종 완전 교정)
 // =============================================================================
 const TOPIC_META = {
-    LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사/ },
-    BIZ:    { label: '📉 실적·가맹',      reg: /적자|영업손실|매출|가맹점|가맹|점주|폐업|폐점|순감|해지|주가|시총|실적|반토막|휘청|수렁|상장|공모가|종토방|보복출점|본업\s*줄|수익화\s*시계/ },
-    GLOBAL: { label: '🌎 해외·신사업',    reg: /미국|LA|둘루스|애틀랜타|조지아|한신포차|푸드트럭|태국|방콕|동남아|중국|상하이|청두|해외|글로벌|TBK|우녹스|이탈리아|유럽|샌드박스|크리에이터|파삭|MOU|협약|신사업|양념육|진출|수출|K피자|불고기피자/ },
-    MEDIA:  { label: '📺 방송·언론·쉴드', reg: /최훈민|OSEN|Oh!쎈|흑백요리사|안성재|심사위원|유튜브|방송|예능|소유진|김재환|오재나|커뮤니티|백종원\s*까기|음모론|칼럼|피로도|골목식당|장사천재|생중계|라방|트리플스타/ },
+    LEGAL:  { label: '⚖️ 사법·고소·제재', reg: /벌금|과징금|과태료|고소|모욕죄|입틀막|송치|공갈|수사|판결|항소|패소|청구포기|농지법|식품위생법|사법|위반|적발|유출|개인정보|KISA|공정위|국감|법원|경찰서|위생|원산지|식약처|변호사|청원/ },
+    BIZ:    { label: '📉 실적·가맹',      reg: /적자|영업손실|매출|가맹점|가맹|점주|폐업|폐점|순감|해지|주가|시총|실적|반토막|휘청|수렁|상장|공모가|종토방|보복출점|본업\s*줄|수익화\s*시계|쪼그라든|3강\s*체제|600억\s*증발/ },
+    GLOBAL: { label: '🌎 해외·신사업',    reg: /미국|LA|둘루스|애틀랜타|조지아|한신포차|푸드트럭|태국|방콕|동남아|중국|상하이|청두|해외|글로벌|TBK|우녹스|이탈리아|유럽|샌드박스|크리에이터|파삭|MOU|협약|신사업|양념육|진출|수출|K피자|K-피자|불고기피자|인구소멸|K-로컬|ESG/ },
+    MEDIA:  { label: '📺 방송·언론·쉴드', reg: /최훈민|OSEN|Oh!쎈|흑백요리사|안성재|심사위원|유튜브|방송|예능|소유진|김재환|오재나|커뮤니티|백종원\s*까기|음모론|칼럼|피로도|골목식당|장사천재|생중계|라방|트리플스타|억까|묻지마\s*(비방|비난)/ },
     BRAND:  { label: '🍽️ 브랜드·일반',    reg: /.*/ }
 };
 
-const JS_NEUTRAL_OVERRIDE = [[/트리플스타|강승원|재혼|결혼식\s*포착|하객\s*포착/, '연예·하객 가십']];
+// V30: 단순 연예·가십(소유진 교통사고·비율·예능 발언 등) 중립 격리
+const JS_NEUTRAL_OVERRIDE = [
+    [/트리플스타|강승원|재혼|결혼식\s*포착|하객\s*포착/, '연예·하객 가십'],
+    [/소유진.*(레미콘|교통사고|차량\s*깔리|창문\s*깨|모자\s*쓰니|다리\s*길이|컵라면|결혼지옥|정오의\s*희망곡|세\s*남매)/, '소유진 단순 연예'],
+    [/성시경.*깻잎|백종원\s*클라쓰/, '과거 방송 단신']
+];
+
 const JS_EXPLICIT_SHIELD = [
     [/최훈민|최훈민의\s*심연|백종원을\s*죽이려는\s*사람들/, '최훈민 쉴드 칼럼'],
-    [/Oh!쎈\s*이슈|백종원\s*죽을\s*죄|커뮤니티\s*놀이\s*된.*까기|백종원\s*까기.*지겹|조직화된\s*음모론/, 'OSEN·음모론 쉴드']
+    [/Oh!쎈\s*이슈|백종원\s*죽을\s*죄|커뮤니티\s*놀이\s*된.*까기|백종원\s*까기.*지겹|조직화된\s*음모론/, 'OSEN·음모론 쉴드'],
+    [/억까.*(이제\s*그만|멈춰|박수)|노력하는\s*모습.*박수/, '비즈월드 억까 쉴드'],
+    [/묻지마\s*(비방|비난)|피해는\s*점주가|2차\s*피해\s*우려/, '묻지마 비방 쉴드']
 ];
+
+// V30 FIX: '.*'를 같은 절(16자 이내)로 좁혀 '더팩트(적자 장기화...매장 감소세)' 오분류 차단!
 const JS_SOFT_SHIELD = [
-    [/오너\s*리스크\s*해소|리스크.*완화|과도한\s*마녀사냥|백종원\s*일냈다|반등\s*열쇠\s*될까/, '오너리스크 물타기'],
-    [/(적자|영업손실|영업적자|손실).*(줄었다|줄였다|줄여|감소|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
-    [/(줄었다|줄였다|줄여|감소|축소|개선).*(적자|영업손실|영업적자|손실)/, '적자 축소 물타기']
+    [/오너\s*리스크\s*해소|리스크[^.!?]{0,12}완화|과도한\s*마녀사냥|백종원\s*일냈다|반등\s*열쇠\s*될까/, '오너리스크 물타기'],
+    [/(적자|영업손실|영업적자|손실)[^.!?]{0,16}(줄었다|줄였다|줄여|축소|개선|원가\s*잡았다)/, '적자 축소 물타기'],
+    [/(줄었다|줄였다|줄여|축소|개선)[^.!?]{0,16}(적자|영업손실|영업적자|손실)/, '적자 축소 물타기']
 ];
+
 const JS_HARD_RISK = [
     [/벌금형|벌금\s*\d|벌금\s*확정|또\s*벌금|과징금|과태료|사법\s*제재|식품위생법|농지법\s*위반|생고기\s*상온|상온\s*운반|공갈.*송치|550만원\s*뜯어|소비기한/, '사법제재·벌금·위반'],
+    [/쪼그라든\s*외형|적자\s*장기화|폐점\s*비율\s*80%|성장\s*공식\s*흔들|3강\s*체제.*균열|수세\s*몰린\s*빽다방|600억\s*증발|동시\s*폐점/, '실적·가맹 위기'],
     [/홍보보다.*먼저|유통망이\s*먼저|보여주기식|한계\s*뚜렷|실효성\s*의문/, '비판·한계 지적'],
     [/믿었는데|떠나가자|다\s*떠나|등\s*돌린|곡소리|비명|외면|눈물/, '점주 이탈·원성'],
     [/가맹점\s*\d+곳\s*줄|매출도?\s*동반\s*하락|가맹.*해지|폐업|폐점|문\s*닫|철수|퇴출|순감소|순감|꺾였다|급감|해지.*급증|가맹점\s*이탈|점주\s*이탈|매출\s*위축|가맹사업.*흔들|본업\s*줄었/, '가맹해지·매출 위축'],
     [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|부진의\s*수렁|신사업은\s*걸음마|수익화\s*시계/, '실적 악화·수익성 우려'],
     [/유출|침해|해킹|KISA|개인정보|계좌정보|보안\s*논란|수탁사/, '보안·유출 사고'],
     [/무더기\s*고소|수백명\s*고소|강공\s*택한|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|청구포기|패소|피고소|모욕죄/, '고소 남발·입틀막'],
-    [/보복출점|방문\s*취소|배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크']
+    [/보복출점|방문\s*취소|배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크'],
+    [/논란의\s*백종원|숨어\s*살았다/, '오너리스크 부각']
 ];
+
 const JS_STANDARD_PR = [
-    [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K피자.*경쟁력|TBK\s*소스.*알리기|빽보이피자.*푸드트럭|LA서\s*통할까|피자로\s*미국\s*간다|빽보이\s*가능성|LA가\s*들썩|빽보이피자.*통할까/, 'LA 피자·푸드트럭 홍보'],
+    [/인구소멸.*살린다|K-로컬\s*ESG|백종원표\s*ESG|435억.*상생|전통시장의\s*기적/, 'ESG·지자체 상생 홍보'],
+    [/LA.*푸드트럭|푸드트럭.*운영|불고기피자.*판매|피자\s*굽는다|K-?피자.*(경쟁력|실험)|TBK\s*소스.*알리기|빽보이피자.*푸드트럭|LA서\s*통할까|피자로\s*미국\s*간다|빽보이\s*가능성|LA가\s*들썩|빽보이피자.*통할까/, 'LA 피자·푸드트럭 홍보'],
     [/샌드박스|크리에이터.*(협업|IP|식품|손잡|힘|앞세워|승부수)|파삭|원맨쇼.*벗어날까|먹거리.*크리에이터/, '샌드박스·크리에이터 홍보'],
     [/태국.*(마트|양념육|통할까|식탁|공략|판매)|방콕\s*직접|CP그룹|양념육\s*4종|동남아\s*(유통|공략)|소스\s*해외사업/, '태국·동남아 소스 홍보'],
-    [/흑백요리사3?.*(심사위원|녹화\s*완료|우승자|확정|출격)|안성재.*심사위원/, '흑백요리사·방송 홍보'],
+    [/흑백요리사3?.*(심사위원|녹화\s*완료|우승자|확정|출격|공개|팀전|티저)|안성재.*심사위원/, '흑백요리사·방송 홍보'],
     [/중국.*매장.*확대|상하이|하루\s*1000잔|불티|中\s*진출|영토\s*확장|출점\s*가속|연착륙/, '중국 빽다방 홍보'],
     [/우녹스|이탈리아\s*오븐|맛\s*표준화|파트너십|맞손|업무협약|MOU|협약|협력|공동\s*개발|데이터화|탑재/, '해외·신사업 홍보'],
-    [/미니언즈|통영\s*굴|통영굴짬뽕|팔도\s*짬뽕|신제품|신메뉴|출시|선보|프로모션|할인|특가|이벤트|나눔점|기부|일일\s*배달|라이더/, '신메뉴·이벤트 홍보']
+    [/씨앗호떡|계란빵|미니언즈|통영\s*굴|통영굴짬뽕|팔도\s*짬뽕|신제품|신메뉴|출시|선보|프로모션|할인|특가|이벤트|나눔점|기부|일일\s*배달|라이더/, '신메뉴·이벤트 홍보']
 ];
 
 function getNewsKey(title, press) {
@@ -527,7 +554,7 @@ function removeNewsKw(type, idx) { userNewsKw[type].splice(idx, 1); localStorage
 function resetNewsDefault() { localStorage.removeItem(NEWS_STORAGE_KEY); localStorage.removeItem(MANUAL_NEWS_CAT_KEY); manualNewsCats = {}; userNewsKw = JSON.parse(JSON.stringify(DEFAULT_NEWS_KW)); renderNewsTags(); renderAllNewsViews(); }
 
 // =============================================================================
-// ✈️ V29 글로벌 항공 레이더 + 여권 스탬프 + 비주얼 발자취 캘린더
+// ✈️ V30 글로벌 항공 레이더 + 여권 스탬프 + 비주얼 발자취 캘린더
 // =============================================================================
 const DEFAULT_STATUS_PINS = [
     {
@@ -542,22 +569,62 @@ const DEFAULT_STATUS_PINS = [
     },
     {
         id: 'pin-petition',
-        date: '2026-12-07T09:00:00+09:00',
+        date: '2026-12-07T12:30:00+09:00',
         dateLabel: '2026-12-07 (월)',
-        loc: '🇰🇷 국회 청원 개시',
+        loc: '🇰🇷 청원 100명 · 8곳 삭제',
         region: 'KR',
-        title: '오재나 김재환 PD 모욕죄 고소 남용 방지 국민동의청원',
-        sub: '목표 5만 명 · 예산경찰서 32개 댓글 공개 후속 입법 청원',
+        title: '오재나 국민청원 18분 만에 100명 통과 & 빽보이피자 8곳 일괄 삭제',
+        sub: '국회 요건 검토 대기 중 · 같은 날 비즈월드·이코노미스트 억까 쉴드 기사 투하',
         builtIn: true
     },
     {
-        id: 'pin-la-live',
-        date: '2026-12-09T12:00:00+09:00',
-        dateLabel: '2026-12-09 (수)',
-        loc: '🇺🇸 LA 푸드트럭 라방',
+        id: 'pin-la-d1',
+        date: '2026-12-10T04:00:00+09:00',
+        dateLabel: '12/10(목) 04:00~07:00 KST · 현지 12/9 11AM~2PM',
+        loc: '🇺🇸 LA트럭 1일차(UCLA)',
         region: 'US',
-        title: '빽보이피자 LA 푸드트럭 유튜브 생중계 예고',
-        sub: 'Mr. Paik 채널 스트림 테스트 포착 · 실시간 채팅창 개방 여부 주목',
+        title: '빽보이피자 LA 푸드트럭 1일차 (Westwood UCLA · Mr. Paik 라방)',
+        sub: '5시 13분 지연 시작 · 동시시청 28명 · 실시간 채팅 밴 진행',
+        builtIn: true
+    },
+    {
+        id: 'pin-la-d2',
+        date: '2026-12-11T04:00:00+09:00',
+        dateLabel: '12/11(금) 04:00~07:00 KST · 현지 12/10 11AM~2PM',
+        loc: '🇺🇸 LA트럭 2일차(UCLA)',
+        region: 'US',
+        title: '빽보이피자 LA 푸드트럭 2일차 (Westwood UCLA · Mr. Paik 라방)',
+        sub: '900 Broxton Ave · 한국 새벽 시간으로 미국 서브 채널 단독 진행',
+        builtIn: true
+    },
+    {
+        id: 'pin-la-d3',
+        date: '2026-12-12T10:00:00+09:00',
+        dateLabel: '12/12(토) 10:00~15:00 KST · 현지 12/11 5PM~10PM',
+        loc: '🇺🇸 LA트럭 3일차(Grubfest)',
+        region: 'US',
+        title: '빽보이피자 LA 푸드트럭 3일차 (Granada Hills · Grubfest)',
+        sub: '17723 Chatsworth St · 밸리 한인 거주지 인근 기존 푸드트럭 행사 합류',
+        builtIn: true
+    },
+    {
+        id: 'pin-la-d4',
+        date: '2026-12-13T10:00:00+09:00',
+        dateLabel: '12/13(일) 10:00~16:00 KST · 현지 12/12 5PM~11PM',
+        loc: '🇺🇸 LA트럭 4일차(야시장)',
+        region: 'US',
+        title: '빽보이피자 LA 푸드트럭 4일차 (North Hollywood · Los Feliz Market)',
+        sub: '6427 Lankershim Blvd · 주말 야시장 푸드트럭 마켓 합류',
+        builtIn: true
+    },
+    {
+        id: 'pin-ccw3',
+        date: '2027-01-05T17:00:00+09:00',
+        dateLabel: '2027-01-05 (화) · 넷플릭스',
+        loc: '📺 흑백요리사3 공개',
+        region: 'KR',
+        title: '넷플릭스 《흑백요리사: 요리 계급 전쟁》 시즌3 공개 (식당 팀전)',
+        sub: '티저에서 백종원·안성재 전면 편집(0:23 원경만 포착) · 목란·가겐·스와니예 출격',
         builtIn: true
     }
 ];
@@ -574,7 +641,7 @@ const REGION_META = {
 };
 
 const YT_STUDIO_SKIP_RE = /실시간\s*스트림|당면만둣국|Kimchi\s*Fried\s*Rice|Chapaguri|김치볶음밥|초간단\s*레시피|화보\s*영상/i;
-const STATUS_DC_REGEX = /근황|속보|목격|방문|출국|입국|둘루스|애틀랜타|조지아|미국|LA|엘에이|태국|방콕|상하이|청두|중국|인스타|라방|스트림|라이브|푸드트럭|팝업|미스터\s*파이크|파이크|한신포차|공항|실물|도착|현재|예정|취소/;
+const STATUS_DC_REGEX = /근황|속보|목격|방문|출국|입국|둘루스|애틀랜타|조지아|미국|LA|엘에이|태국|방콕|상하이|청두|중국|인스타|라방|스트림|라이브|푸드트럭|팝업|미스터\s*파이크|파이크|한신포차|공항|실물|도착|현재|예정|취소|폐점|청원/;
 
 function inferRegionFromText(txt) {
     const s = String(txt || '');
@@ -599,7 +666,7 @@ function computeDdayBadge(dateStr) {
     const diffHours = Math.ceil(diffMs / 3600000);
     const diffDays = Math.ceil(diffMs / 86400000);
     if (diffMs < -86400000) return { label: `D+${Math.abs(diffDays)}`, pillCls: 'pill-muted' };
-    if (diffHours <= 24 && diffMs >= -86400000) return { label: diffHours > 0 ? `🔥 ${diffHours}시간 후` : '🔴 오늘', pillCls: 'b-risk' };
+    if (diffHours <= 24 && diffMs >= -86400000) return { label: diffHours > 0 ? `🔥 ${diffHours}시간 후` : '🔴 진행/오늘', pillCls: 'b-risk' };
     return { label: `D-${diffDays}`, pillCls: 'b-gen' };
 }
 
@@ -688,8 +755,8 @@ function getAllCalendarEvents(ignoreRegion = false) {
 
 function ensureStatusCalendarShell() {
     const sec = document.getElementById('view-status');
-    if (!sec || sec.getAttribute('data-v29-ready') === '1') return;
-    sec.setAttribute('data-v29-ready', '1');
+    if (!sec || sec.getAttribute('data-v30-ready') === '1') return;
+    sec.setAttribute('data-v30-ready', '1');
 
     sec.innerHTML = `
         <div class="panel" style="border-color:rgba(56,189,248,0.45); padding:16px;">
@@ -722,7 +789,6 @@ function ensureStatusCalendarShell() {
                 </div>
             </div>
 
-            <!-- ✈️ V29 상단 미션 HUD: 태평양 중심 항공 레이더 맵 + D-Day 타겟 보드 -->
             <div class="mission-hud-top">
                 <div class="flight-map-card">
                     <div class="flight-map-head">
@@ -734,10 +800,8 @@ function ensureStatusCalendarShell() {
                 <div class="next-mission-card" id="nextMissionCard"></div>
             </div>
 
-            <!-- 🛂 여권 스탬프 도장 필터 바 -->
             <div class="passport-strip" id="passportStampBar"></div>
 
-            <!-- 메인 2분할: 좌측 비주얼 캘린더 + 우측 날짜 인스펙터 -->
             <div class="cal-shell">
                 <div>
                     <div id="calSubNavBar" class="cal-toolbar" style="margin-bottom:10px;"></div>
@@ -746,7 +810,6 @@ function ensureStatusCalendarShell() {
                 <aside id="calInspectorPane" class="panel cal-inspector" style="padding:14px; background:#0b0f17; border-color:rgba(56,189,248,0.3);"></aside>
             </div>
 
-            <!-- 하단 1줄 접이식 보조 레이더 -->
             <div class="status-extra-bar">
                 <div class="status-extra-head">
                     <span style="font-size:0.78em; font-weight:700; color:var(--muted);">🧰 보조 레이더 (클릭해 펼치기/접기)</span>
@@ -754,7 +817,7 @@ function ensureStatusCalendarShell() {
                         <button class="btn" data-extra="DC" onclick="toggleExtraPanel('DC')">🦅 골갤 목격 <b id="extraDcCnt">0</b></button>
                         <button class="btn" data-extra="SNS" onclick="toggleExtraPanel('SNS')">☕ 카페·블로그 <b id="extraSnsCnt">0</b></button>
                         <button class="btn" data-extra="TREND" onclick="toggleExtraPanel('TREND')">📊 네이버 검색 트렌드</button>
-                        <button class="btn" data-extra="LAUNCHER" onclick="toggleExtraPanel('LAUNCHER')">🛰️ 해외 SNS 런처</button>
+                        <button class="btn" data-extra="LAUNCHER" onclick="toggleExtraPanel('LAUNCHER')">🛰️ 해외 SNS·인스타 런처</button>
                     </div>
                 </div>
                 <div id="statusExtraBody" class="status-extra-body" style="display:none;"></div>
@@ -763,18 +826,22 @@ function ensureStatusCalendarShell() {
     `;
 }
 
-// 🛰️ 태평양 중심 글로벌 항공 레이더 SVG 맵 렌더링
 function renderFlightRadarMap(allEventsUnfilteredByRegion) {
     const wrap = document.getElementById('flightRadarMapWrap');
     const statEl = document.getElementById('flightMapStatus');
     if (!wrap) return;
 
     const regCounts = {};
-    const chronological = [...allEventsUnfilteredByRegion].sort((a, b) => (a._ts || 0) - (b._ts || 0));
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 과거~오늘 발자취 기준으로 항로 연결 (미래 D-Day 제외해 항로 왜곡 방지)
+    const pastOrToday = allEventsUnfilteredByRegion.filter(ev => (ev._ts || 0) <= nowSec + 86400);
+    const chronological = [...pastOrToday].sort((a, b) => (a._ts || 0) - (b._ts || 0));
     const hopSeq = [];
+    allEventsUnfilteredByRegion.forEach(ev => {
+        if (REGION_META[ev.region]) regCounts[ev.region] = (regCounts[ev.region] || 0) + 1;
+    });
     chronological.forEach(ev => {
         if (!REGION_META[ev.region]) return;
-        regCounts[ev.region] = (regCounts[ev.region] || 0) + 1;
         if (!hopSeq.length || hopSeq[hopSeq.length - 1].region !== ev.region) {
             hopSeq.push({ region: ev.region, date: ev.isoDate.slice(5), loc: ev.short_loc });
         }
@@ -786,43 +853,27 @@ function renderFlightRadarMap(allEventsUnfilteredByRegion) {
         statEl.textContent = lm ? `최근 신호: ${lm.flag} ${lm.name} (${hopSeq[hopSeq.length - 1].date})` : '신호 대기';
     }
 
-    // 곡선 비행 항로 생성 (최근 10개 이동 구간)
     const recentHops = hopSeq.slice(-10);
     let arcsSvg = '';
     for (let i = 0; i < recentHops.length - 1; i++) {
-        const a = REGION_META[recentHops[i].region];
-        const b = REGION_META[recentHops[i + 1].region];
+        const a = REGION_META[recentHops[i].region], b = REGION_META[recentHops[i + 1].region];
         if (!a || !b || a === b) continue;
-        const mx = (a.x + b.x) / 2;
-        const dist = Math.hypot(b.x - a.x, b.y - a.y);
-        const lift = Math.min(58, Math.max(18, dist * 0.24));
-        const my = Math.min(a.y, b.y) - lift;
+        const mx = (a.x + b.x) / 2, dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const lift = Math.min(58, Math.max(18, dist * 0.24)), my = Math.min(a.y, b.y) - lift;
         const isLast = (i === recentHops.length - 2);
-        const strokeCol = isLast ? '#fbbf24' : '#38bdf8';
-        const op = isLast ? '0.92' : '0.42';
-        arcsSvg += `<path class="flight-arc" d="M ${a.x} ${a.y} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x} ${b.y}" stroke="${strokeCol}" stroke-width="${isLast ? 2.2 : 1.3}" opacity="${op}"/>`;
+        arcsSvg += `<path class="flight-arc" d="M ${a.x} ${a.y} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x} ${b.y}" stroke="${isLast ? '#fbbf24' : '#38bdf8'}" stroke-width="${isLast ? 2.2 : 1.3}" opacity="${isLast ? '0.92' : '0.42'}"/>`;
     }
 
-    // 대륙 실루엣 (태평양 중심: 좌측 유럽 → 중앙 아시아 → 우측 북미)
     const continentsSvg = `
         <g fill="#151f33" stroke="#22314d" stroke-width="1">
-            <!-- 유럽 -->
             <path d="M 48,44 L 92,34 L 152,38 L 164,66 L 142,88 L 108,86 L 82,92 L 56,82 Z"/>
-            <!-- 아프리카 상단 -->
             <path d="M 54,104 L 138,100 L 162,138 L 136,196 L 92,190 L 66,144 Z" opacity="0.55"/>
-            <!-- 아시아 본토 -->
             <path d="M 164,34 L 278,24 L 386,34 L 418,54 L 384,84 L 366,108 L 340,126 L 314,158 L 284,154 L 258,128 L 210,122 L 166,94 Z"/>
-            <!-- 일본 열도 -->
             <path d="M 404,76 L 424,78 L 426,108 L 408,112 L 402,94 Z"/>
-            <!-- 호주 -->
             <path d="M 380,168 L 448,162 L 474,186 L 452,208 L 392,206 L 372,186 Z" opacity="0.5"/>
-            <!-- 북미 (캐나다 + 미국) -->
             <path d="M 552,34 L 666,22 L 758,40 L 748,84 L 704,116 L 656,128 L 620,136 L 598,114 L 580,82 L 548,58 Z"/>
-            <!-- 중남미 상단 -->
             <path d="M 624,142 L 668,146 L 716,176 L 696,212 L 660,208 L 638,170 Z" opacity="0.5"/>
         </g>`;
-
-    // 레이더 그리드
     const gridSvg = `
         <g stroke="#1b263c" stroke-width="0.7" stroke-dasharray="2 4">
             <line x1="0" y1="55" x2="800" y2="55"/><line x1="0" y1="110" x2="800" y2="110"/><line x1="0" y1="165" x2="800" y2="165"/>
@@ -830,7 +881,6 @@ function renderFlightRadarMap(allEventsUnfilteredByRegion) {
             <line x1="480" y1="0" x2="480" y2="220"/><line x1="640" y1="0" x2="640" y2="220"/>
         </g>`;
 
-    // 거점 노드
     let nodesSvg = '';
     Object.entries(REGION_META).forEach(([reg, m]) => {
         const cnt = regCounts[reg] || 0;
@@ -839,7 +889,6 @@ function renderFlightRadarMap(allEventsUnfilteredByRegion) {
         const r = cnt > 0 ? (isActive ? 6.5 : 5) : 3;
         const op = (activeCalRegion === 'ALL' || isActive) ? (cnt > 0 ? 1 : 0.35) : 0.25;
         const lblY = (reg === 'JP' || reg === 'CA') ? m.y - 10 : m.y + 16;
-
         nodesSvg += `
             <g class="map-node-g" opacity="${op}" onclick="toggleCalRegion('${reg}')">
                 <title>${m.flag} ${m.name}: ${cnt}건 포착 (클릭하여 달력 필터)</title>
@@ -858,21 +907,25 @@ function renderNextMissionCard() {
     if (!box) return;
     const todayIso = getTodayIso();
     const pins = getStatusPins().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    // 오늘 이후 예정 일정을 최우선 표시(최대 4개), 부족하면 최근 경과 일정으로 보충
+    const upcoming = pins.filter(p => String(p.date || '').slice(0, 10) >= todayIso);
+    const past = pins.filter(p => String(p.date || '').slice(0, 10) < todayIso).reverse();
+    const displayPins = [...upcoming, ...past].slice(0, 4);
 
     box.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center;">
             <span style="font-size:0.8em; font-weight:900; color:var(--red);">🎯 TARGET SCHEDULE · D-DAY</span>
-            <span style="font-size:0.72em; color:var(--muted);">클릭 시 달력 점프</span>
+            <span style="font-size:0.72em; color:var(--muted);">총 ${pins.length}건 · 클릭 시 점프</span>
         </div>
         <div class="next-mission-ticker">
-            ${pins.map(p => {
+            ${displayPins.map(p => {
                 const iso = String(p.date || '').slice(0, 10);
                 const d = computeDdayBadge(p.date);
                 return `
-                <div class="upcoming-mini-item" style="${iso >= todayIso ? 'border-left:3px solid var(--red); background:rgba(255,77,109,0.08);' : 'opacity:0.72;'}" onclick="jumpToPinDate('${iso}')">
+                <div class="upcoming-mini-item" style="${iso >= todayIso ? 'border-left:3px solid var(--red); background:rgba(255,77,109,0.08);' : 'opacity:0.7;'}" onclick="jumpToPinDate('${iso}')">
                     <div style="overflow:hidden;">
-                        <div style="font-size:0.79em; font-weight:800; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.loc)} · <span style="color:var(--sub); font-weight:600;">${escHtml(iso.slice(5))}</span></div>
-                        <div style="font-size:0.71em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.title)}</div>
+                        <div style="font-size:0.78em; font-weight:800; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.loc)} · <span style="color:var(--sub); font-weight:600;">${escHtml(iso.slice(5))}</span></div>
+                        <div style="font-size:0.7em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(p.title)}</div>
                     </div>
                     <span class="badge ${d.pillCls}" style="white-space:nowrap;">${d.label}</span>
                 </div>`;
@@ -880,19 +933,12 @@ function renderNextMissionCard() {
         </div>`;
 }
 
-// 🛂 여권 스탬프 도장 바 렌더링
 function renderPassportStampBar(allEventsUnfilteredByRegion) {
     const bar = document.getElementById('passportStampBar');
     if (!bar) return;
-
     const counts = {};
-    allEventsUnfilteredByRegion.forEach(ev => {
-        if (ev.region) counts[ev.region] = (counts[ev.region] || 0) + 1;
-    });
-
-    const stamps = Object.entries(REGION_META)
-        .filter(([reg]) => (counts[reg] || 0) > 0)
-        .sort((a, b) => (counts[b[0]] || 0) - (counts[a[0]] || 0));
+    allEventsUnfilteredByRegion.forEach(ev => { if (ev.region) counts[ev.region] = (counts[ev.region] || 0) + 1; });
+    const stamps = Object.entries(REGION_META).filter(([reg]) => (counts[reg] || 0) > 0).sort((a, b) => (counts[b[0]] || 0) - (counts[a[0]] || 0));
 
     bar.innerHTML = `
         <span style="font-size:0.73em; font-weight:800; color:var(--amber); margin-right:4px;">🛂 PASSPORT STAMPS</span>
@@ -903,45 +949,18 @@ function renderPassportStampBar(allEventsUnfilteredByRegion) {
             </span>`).join('')}`;
 }
 
-function toggleCalRegion(reg) {
-    activeCalRegion = (reg === 'ALL' || activeCalRegion === reg) ? 'ALL' : reg;
-    renderStatusRadar();
-}
-
-function setStatusViewMode(mode) {
-    statusViewMode = mode;
-    document.querySelectorAll('#statusModeTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === mode));
-    renderStatusRadar();
-}
-
-function setCalSource(src) {
-    activeCalSource = src;
-    document.querySelectorAll('#calSourceTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-src') === src));
-    renderStatusRadar();
-}
-
+function toggleCalRegion(reg) { activeCalRegion = (reg === 'ALL' || activeCalRegion === reg) ? 'ALL' : reg; renderStatusRadar(); }
+function setStatusViewMode(mode) { statusViewMode = mode; document.querySelectorAll('#statusModeTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-mode') === mode)); renderStatusRadar(); }
+function setCalSource(src) { activeCalSource = src; document.querySelectorAll('#calSourceTabs .tab-pill').forEach(b => b.classList.toggle('active', b.getAttribute('data-src') === src)); renderStatusRadar(); }
 function setTimelineDays(days) { activeTimelineDays = days; renderStatusRadar(); }
-
-function shiftCalMonth(delta) {
-    calMonth += delta;
-    if (calMonth < 1) { calMonth = 12; calYear--; }
-    else if (calMonth > 12) { calMonth = 1; calYear++; }
-    renderStatusRadar();
-}
-
-function jumpCalMonth(y, m) {
-    calYear = y; calMonth = m;
-    if (statusViewMode !== 'MONTH') setStatusViewMode('MONTH');
-    else renderStatusRadar();
-}
+function shiftCalMonth(delta) { calMonth += delta; if (calMonth < 1) { calMonth = 12; calYear--; } else if (calMonth > 12) { calMonth = 1; calYear++; } renderStatusRadar(); }
+function jumpCalMonth(y, m) { calYear = y; calMonth = m; if (statusViewMode !== 'MONTH') setStatusViewMode('MONTH'); else renderStatusRadar(); }
 
 function selectCalDate(isoDate) {
     selectedCalDate = (selectedCalDate === isoDate) ? '' : isoDate;
     if (selectedCalDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedCalDate)) {
         const [yy, mm] = selectedCalDate.split('-').map(Number);
-        if (statusViewMode === 'MONTH' && (calYear !== yy || calMonth !== mm)) {
-            calYear = yy; calMonth = mm;
-        }
+        if (statusViewMode === 'MONTH' && (calYear !== yy || calMonth !== mm)) { calYear = yy; calMonth = mm; }
     }
     renderStatusRadar();
 }
@@ -949,20 +968,16 @@ function selectCalDate(isoDate) {
 function jumpToPinDate(isoDate) {
     if (!isoDate) return;
     const [yy, mm] = isoDate.split('-').map(Number);
-    calYear = yy; calMonth = mm;
-    selectedCalDate = isoDate;
+    calYear = yy; calMonth = mm; selectedCalDate = isoDate;
     if (statusViewMode === 'TIMELINE') setStatusViewMode('MONTH');
     else renderStatusRadar();
 }
 
 function openPinDrawerForDate(prefillIso) {
-    const dr = document.getElementById('pinAddDrawer');
-    if (!dr) return;
+    const dr = document.getElementById('pinAddDrawer'); if (!dr) return;
     dr.style.display = 'block';
-    const dIn = document.getElementById('pinDateInput');
-    if (dIn) dIn.value = prefillIso || selectedCalDate || getTodayIso();
-    const tIn = document.getElementById('pinTitleInput');
-    if (tIn) tIn.focus();
+    const dIn = document.getElementById('pinDateInput'); if (dIn) dIn.value = prefillIso || selectedCalDate || getTodayIso();
+    const tIn = document.getElementById('pinTitleInput'); if (tIn) tIn.focus();
 }
 
 function addCustomStatusPin() {
@@ -970,7 +985,6 @@ function addCustomStatusPin() {
     const locVal = document.getElementById('pinLocInput').value.trim() || '📍 동선';
     const titleVal = document.getElementById('pinTitleInput').value.trim();
     if (!titleVal) { alert('일정 또는 목격 내용을 입력해 주세요.'); return; }
-
     const custom = loadStored(STATUS_PINS_KEY, []);
     custom.unshift({
         id: 'pin_' + Date.now(),
@@ -990,7 +1004,6 @@ function removeCustomStatusPin(id) {
     renderStatusRadar();
 }
 
-// 🎨 V29 비주얼 리치 달력 빌더 (배경 국기 워터마크 + 화력 글로우 + 유튜브 썸네일 프리뷰 + 월간 여정 띠)
 function buildSingleMonthHtml(year, month, eventsByDate, compact) {
     const todayIso = getTodayIso();
     const firstDay = new Date(year, month - 1, 1).getDay();
@@ -998,8 +1011,7 @@ function buildSingleMonthHtml(year, month, eventsByDate, compact) {
     const maxPills = compact ? 2 : 3;
 
     let monthEventCount = 0;
-    const monthStops = [];
-    const cells = [];
+    const monthStops = [], cells = [];
     for (let i = 0; i < firstDay; i++) cells.push('<div class="cal-cell cal-empty"></div>');
 
     for (let day = 1; day <= daysInMonth; day++) {
@@ -1009,68 +1021,49 @@ function buildSingleMonthHtml(year, month, eventsByDate, compact) {
         const matchedEvs = activeCalRegion === 'ALL' ? allDayEvs : allDayEvs.filter(e => e.region === activeCalRegion);
 
         monthEventCount += matchedEvs.length;
-        if (matchedEvs.length) {
-            monthStops.push({ day, loc: matchedEvs[0].short_loc, iso });
-        }
+        if (matchedEvs.length) monthStops.push({ day, loc: matchedEvs[0].short_loc, iso });
 
-        const isToday = iso === todayIso;
-        const isSel = iso === selectedCalDate;
+        const isToday = iso === todayIso, isSel = iso === selectedCalDate;
         const dowCls = dow === 0 ? 'sun' : (dow === 6 ? 'sat' : '');
-
         const sorted = [...matchedEvs].sort((a, b) => ({ PIN: 0, PRESS: 1, YT: 2 }[a.kind] ?? 3) - ({ PIN: 0, PRESS: 1, YT: 2 }[b.kind] ?? 3));
 
-        // 보도 화력(압축 기사 합산) 및 D-Day 핀 여부 계산
         const totalBuzz = sorted.reduce((acc, e) => acc + (Number(e.count) || 1), 0);
         const hasPin = sorted.some(e => e.kind === 'PIN');
         const heatCls = hasPin ? 'has-pin' : (totalBuzz >= 10 ? 'heat-high' : (totalBuzz >= 3 ? 'heat-mid' : (sorted.length ? 'has-events' : '')));
         const dimCls = (activeCalRegion !== 'ALL' && !matchedEvs.length) ? 'dimmed' : '';
 
-        // 배경 국기 워터마크
         const leadReg = sorted.length ? REGION_META[sorted[0].region] : null;
         const bgFlagHtml = leadReg ? `<span class="cal-bg-flag">${leadReg.flag}</span>` : '';
 
-        // 월간 뷰에서는 첫 번째 유튜브 영상의 미니 썸네일 프리뷰를 셀에 직접 표시!
         const firstYt = (!compact) ? sorted.find(e => e.kind === 'YT' && e.thumb) : null;
         const ytThumbHtml = firstYt ? `
             <div class="cal-yt-mini-thumb" title="클릭하여 즉시 재생: ${escHtml(firstYt.title)}" onclick="event.stopPropagation(); playInlineVideo('${firstYt.vid}', '${escJsAttr(firstYt.title)}')">
-                <img src="${firstYt.thumb}" alt="yt" loading="lazy">
-                <div class="cal-yt-mini-play">▶</div>
+                <img src="${firstYt.thumb}" alt="yt" loading="lazy"><div class="cal-yt-mini-play">▶</div>
             </div>` : '';
 
         const pillCap = firstYt ? 2 : maxPills;
         const pillsHtml = sorted.slice(0, pillCap).map(ev => {
             if (ev.kind === 'PIN') return `<div class="cal-pill pill-pin" title="${escHtml(ev.title)}">📌 ${escHtml(ev.short_loc)}</div>`;
             if (ev.kind === 'YT') return `<div class="cal-pill pill-yt" title="${escHtml(ev.title)}">🎬 ${escHtml(ev.short_loc)}</div>`;
-            const cntSuffix = ev.count > 1 ? ` +${ev.count - 1}` : '';
-            return `<div class="cal-pill pill-press reg-${escHtml(ev.region)}" title="${escHtml(ev.title)}">${escHtml(ev.short_loc)}${cntSuffix}</div>`;
+            return `<div class="cal-pill pill-press reg-${escHtml(ev.region)}" title="${escHtml(ev.title)}">${escHtml(ev.short_loc)}${ev.count > 1 ? ` +${ev.count - 1}` : ''}</div>`;
         }).join('');
 
         const moreHtml = sorted.length > pillCap ? `<div class="cal-more">+${sorted.length - pillCap}건 더보기</div>` : '';
-        const rightBadge = isToday
-            ? '<span class="cal-today-tag">오늘</span>'
+        const rightBadge = isToday ? '<span class="cal-today-tag">오늘</span>'
             : (totalBuzz >= 4 ? `<span class="cal-heat-badge">🔥${totalBuzz}</span>` : (sorted.length ? `<span style="font-size:0.78em; color:var(--muted);">${sorted.length}건</span>` : ''));
 
         cells.push(`
             <div class="cal-cell ${compact ? 'compact' : ''} ${heatCls} ${dimCls} ${isToday ? 'cal-today' : ''} ${isSel ? 'cal-selected' : ''}" onclick="selectCalDate('${iso}')">
                 ${bgFlagHtml}
-                <div class="cal-cell-top ${dowCls}">
-                    <span>${day}</span>
-                    ${rightBadge}
-                </div>
-                ${pillsHtml}
-                ${ytThumbHtml}
-                ${moreHtml}
+                <div class="cal-cell-top ${dowCls}"><span>${day}</span>${rightBadge}</div>
+                ${pillsHtml}${ytThumbHtml}${moreHtml}
             </div>`);
     }
 
-    // 해당 월의 날짜순 이동 띠
     const journeyHtml = (!compact && monthStops.length) ? `
         <div class="cal-month-journey-strip">
             <span style="color:var(--amber); font-weight:800;">🧭 ${month}월 동선:</span>
-            ${monthStops.map((st, idx) => `
-                ${idx > 0 ? '<span style="color:var(--muted);">→</span>' : ''}
-                <span style="cursor:pointer; color:#e2e8f0; font-weight:700;" onclick="selectCalDate('${st.iso}')"><b style="color:var(--cyan);">${month}/${st.day}</b> ${escHtml(st.loc)}</span>
-            `).join('')}
+            ${monthStops.map((st, idx) => `${idx > 0 ? '<span style="color:var(--muted);">→</span>' : ''}<span style="cursor:pointer; color:#e2e8f0; font-weight:700;" onclick="selectCalDate('${st.iso}')"><b style="color:var(--cyan);">${month}/${st.day}</b> ${escHtml(st.loc)}</span>`).join('')}
         </div>` : '';
 
     const headHtml = compact ? `
@@ -1082,13 +1075,7 @@ function buildSingleMonthHtml(year, month, eventsByDate, compact) {
             </div>
         </div>` : '';
 
-    return `
-        <div class="cal-month-block">
-            ${headHtml}
-            ${journeyHtml}
-            <div class="cal-weekdays"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
-            <div class="cal-days-grid">${cells.join('')}</div>
-        </div>`;
+    return `<div class="cal-month-block">${headHtml}${journeyHtml}<div class="cal-weekdays"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div><div class="cal-days-grid">${cells.join('')}</div></div>`;
 }
 
 function buildBigTimelineHtml(allEvents) {
@@ -1107,33 +1094,14 @@ function buildBigTimelineHtml(allEvents) {
         const actionBtn = isPin ? (ev.builtIn ? '' : `<button class="btn" style="padding:2px 7px; font-size:0.74em; color:var(--red);" onclick="removeCustomStatusPin('${escJsAttr(ev.id)}')">삭제</button>`)
             : (isYt ? `<button class="btn" style="padding:2px 8px; font-size:0.74em; background:var(--green-dim); color:var(--green);" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')">▶ 바로재생</button>`
                 : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.74em;" onclick="openExternalReader('${escJsAttr(ev.read_url || ev.link)}', '${escJsAttr(ev.title)}', '${escJsAttr(ev.press)}', '${escJsAttr(ev.date_short)}')">📖 본문</button>`);
-        return `
-        <div class="big-tl-item ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    <span style="font-size:0.84em; font-weight:900; color:var(--amber);">${escHtml(ev.date_short)}</span>
-                    <span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>
-                    ${badge}
-                </div>
-                ${actionBtn}
-            </div>
-            ${ev.link ? `<a class="row-title" style="font-size:0.95em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>` : `<div class="row-title" style="font-size:0.95em;">${escHtml(ev.title)}</div>`}
-            ${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}
-        </div>`;
+        return `<div class="big-tl-item ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}"><div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;"><div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><span style="font-size:0.84em; font-weight:900; color:var(--amber);">${escHtml(ev.date_short)}</span><span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>${badge}</div>${actionBtn}</div>${ev.link ? `<a class="row-title" style="font-size:0.95em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>` : `<div class="row-title" style="font-size:0.95em;">${escHtml(ev.title)}</div>`}${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}</div>`;
     };
 
-    return `
-        <div class="big-timeline-list" style="max-height:680px; overflow-y:auto; padding-right:6px;">
-            ${upcoming.length ? `<div class="big-tl-divider">🔥 오늘 · 다가오는 예정 일정 (${upcoming.length}건)</div>` + upcoming.map(renderRow).join('') : ''}
-            <div class="big-tl-divider" style="color:var(--cyan); border-color:rgba(56,189,248,0.4); background:rgba(56,189,248,0.08);">📍 과거 발자취 (최근 ${activeTimelineDays}일 · 최신순 ${past.length}건)</div>
-            ${past.map(renderRow).join('')}
-        </div>`;
+    return `<div class="big-timeline-list" style="max-height:680px; overflow-y:auto; padding-right:6px;">${upcoming.length ? `<div class="big-tl-divider">🔥 오늘 · 다가오는 예정 일정 (${upcoming.length}건)</div>` + upcoming.map(renderRow).join('') : ''}<div class="big-tl-divider" style="color:var(--cyan); border-color:rgba(56,189,248,0.4); background:rgba(56,189,248,0.08);">📍 과거 발자취 (최근 ${activeTimelineDays}일 · 최신순 ${past.length}건)</div>${past.map(renderRow).join('')}</div>`;
 }
 
 function renderCalInspector(allEvents, eventsByDate) {
-    const pane = document.getElementById('calInspectorPane');
-    if (!pane) return;
-
+    const pane = document.getElementById('calInspectorPane'); if (!pane) return;
     if (selectedCalDate) {
         const dayEvs = (eventsByDate.get(selectedCalDate) || []).filter(e => activeCalRegion === 'ALL' || e.region === activeCalRegion);
         const dt = new Date(selectedCalDate + 'T00:00:00');
@@ -1146,54 +1114,17 @@ function renderCalInspector(allEvents, eventsByDate) {
                 : (isYt ? `<button class="btn" style="padding:2px 8px; font-size:0.73em; background:var(--green-dim); color:var(--green);" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')">▶ 바로재생</button>`
                     : `<button class="btn btn-cyan" style="padding:2px 8px; font-size:0.73em;" onclick="openExternalReader('${escJsAttr(ev.read_url || ev.link)}', '${escJsAttr(ev.title)}', '${escJsAttr(ev.press)}', '${escJsAttr(ev.date_short)}')">📖 본문</button>`);
             const pressInfo = isPin ? (ev.dateLabel || selectedCalDate) : (ev.press_list && ev.press_list.length > 1 ? `${ev.press_list.slice(0, 3).join(' · ')} (+${ev.count - 1}건)` : (ev.press || ''));
-            return `
-            <div class="cal-detail-card ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:5px;">
-                    <span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>
-                    ${btnHtml}
-                </div>
-                ${ev.thumb ? `<div class="cal-yt-mini-thumb" style="height:86px; cursor:pointer;" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')"><img src="${ev.thumb}" alt="thumb"><div class="cal-yt-mini-play" style="font-size:1.3em;">▶</div></div>` : ''}
-                ${ev.link ? `<a class="row-title" style="font-size:0.86em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>` : `<div class="row-title" style="font-size:0.86em;">${escHtml(ev.title)}</div>`}
-                ${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}
-                <div style="font-size:0.72em; color:var(--muted);">${escHtml(pressInfo)}</div>
-            </div>`;
+            return `<div class="cal-detail-card ${isPin ? 'is-pin' : (isYt ? 'is-yt' : '')}"><div style="display:flex; justify-content:space-between; align-items:center; gap:5px;"><span class="badge b-topic" style="color:#fff;">${escHtml(ev.event)}</span>${btnHtml}</div>${ev.thumb ? `<div class="cal-yt-mini-thumb" style="height:86px; cursor:pointer;" onclick="playInlineVideo('${ev.vid}', '${escJsAttr(ev.title)}')"><img src="${ev.thumb}" alt="thumb"><div class="cal-yt-mini-play" style="font-size:1.3em;">▶</div></div>` : ''}${ev.link ? `<a class="row-title" style="font-size:0.86em;" href="${escHtml(ev.link)}" target="_blank">${escHtml(ev.title)}</a>` : `<div class="row-title" style="font-size:0.86em;">${escHtml(ev.title)}</div>`}${ev.snippet ? `<div class="news-snippet" style="margin-top:0;">${escHtml(ev.snippet)}</div>` : ''}<div style="font-size:0.72em; color:var(--muted);">${escHtml(pressInfo)}</div></div>`;
         }).join('') : `<div style="padding:18px 10px; text-align:center; font-size:0.8em; color:var(--muted); background:#0f1420; border-radius:9px;">이 날짜에 기록된 일정·발자취가 없습니다.</div>`;
 
-        pane.innerHTML = `
-            <div>
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px;">
-                    <b style="color:#fff; font-size:0.95em;">📆 ${yy}.${mm}.${dd} (${dowKor}) · ${dayEvs.length}건</b>
-                    <button class="btn" style="padding:2px 7px; font-size:0.72em;" onclick="selectCalDate('')">전체요약</button>
-                </div>
-                <div style="display:flex; flex-direction:column; gap:8px;">${cardsHtml}</div>
-                <button class="btn btn-cyan" style="width:100%; justify-content:center; margin-top:8px; padding:6px;" onclick="openPinDrawerForDate('${selectedCalDate}')">+ 이 날짜에 직접 핀 추가</button>
-            </div>`;
+        pane.innerHTML = `<div><div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px;"><b style="color:#fff; font-size:0.95em;">📆 ${yy}.${mm}.${dd} (${dowKor}) · ${dayEvs.length}건</b><button class="btn" style="padding:2px 7px; font-size:0.72em;" onclick="selectCalDate('')">전체요약</button></div><div style="display:flex; flex-direction:column; gap:8px;">${cardsHtml}</div><button class="btn btn-cyan" style="width:100%; justify-content:center; margin-top:8px; padding:6px;" onclick="openPinDrawerForDate('${selectedCalDate}')">+ 이 날짜에 직접 핀 추가</button></div>`;
     } else {
         const recentStops = allEvents.filter(ev => ev.kind !== 'PIN').slice(0, 8);
-        pane.innerHTML = `
-            <div>
-                <div style="font-size:0.84em; font-weight:800; color:var(--cyan); margin-bottom:6px;">👆 달력 날짜 또는 지도 거점을 클릭하세요</div>
-                <div style="font-size:0.73em; color:var(--muted); margin-bottom:10px;">
-                    ${activeCalRegion !== 'ALL' && REGION_META[activeCalRegion] ? `현재 필터: <b>${REGION_META[activeCalRegion].flag} ${REGION_META[activeCalRegion].name}</b>` : '최근 포착 거점 퀵 점프'}
-                </div>
-                <div style="display:flex; flex-direction:column; gap:6px;">
-                    ${recentStops.map(ev => `
-                        <div class="upcoming-mini-item" onclick="jumpToPinDate('${ev.isoDate}')">
-                            <div style="overflow:hidden;">
-                                <div style="font-size:0.78em; font-weight:700; color:#f1f5f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${ev.kind === 'YT' ? '🎬 ' : ''}${escHtml(ev.short_loc)}</div>
-                                <div style="font-size:0.71em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(ev.title)}</div>
-                            </div>
-                            <span style="font-size:0.72em; color:var(--amber); font-weight:700; white-space:nowrap;">${escHtml(ev.isoDate.slice(5))}</span>
-                        </div>`).join('') || '<div style="font-size:0.78em; color:var(--muted);">포착 데이터 없음</div>'}
-                </div>
-            </div>`;
+        pane.innerHTML = `<div><div style="font-size:0.84em; font-weight:800; color:var(--cyan); margin-bottom:6px;">👆 달력 날짜 또는 지도 거점을 클릭하세요</div><div style="font-size:0.73em; color:var(--muted); margin-bottom:10px;">${activeCalRegion !== 'ALL' && REGION_META[activeCalRegion] ? `현재 필터: <b>${REGION_META[activeCalRegion].flag} ${REGION_META[activeCalRegion].name}</b>` : '최근 포착 거점 퀵 점프'}</div><div style="display:flex; flex-direction:column; gap:6px;">${recentStops.map(ev => `<div class="upcoming-mini-item" onclick="jumpToPinDate('${ev.isoDate}')"><div style="overflow:hidden;"><div style="font-size:0.78em; font-weight:700; color:#f1f5f9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${ev.kind === 'YT' ? '🎬 ' : ''}${escHtml(ev.short_loc)}</div><div style="font-size:0.71em; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escHtml(ev.title)}</div></div><span style="font-size:0.72em; color:var(--amber); font-weight:700; white-space:nowrap;">${escHtml(ev.isoDate.slice(5))}</span></div>`).join('') || '<div style="font-size:0.78em; color:var(--muted);">포착 데이터 없음</div>'}</div></div>`;
     }
 }
 
-function toggleExtraPanel(panelName) {
-    activeExtraPanel = (activeExtraPanel === panelName) ? '' : panelName;
-    renderStatusExtras();
-}
+function toggleExtraPanel(panelName) { activeExtraPanel = (activeExtraPanel === panelName) ? '' : panelName; renderStatusExtras(); }
 
 function renderStatusExtras() {
     const qLow = activeKeywordFilter.toLowerCase();
@@ -1212,8 +1143,7 @@ function renderStatusExtras() {
     if (snsCntEl) snsCntEl.textContent = sightings.length;
     document.querySelectorAll('#statusExtraButtons .btn').forEach(b => b.classList.toggle('btn-cyan', b.getAttribute('data-extra') === activeExtraPanel));
 
-    const body = document.getElementById('statusExtraBody');
-    if (!body) return;
+    const body = document.getElementById('statusExtraBody'); if (!body) return;
     if (!activeExtraPanel) { body.style.display = 'none'; body.innerHTML = ''; return; }
     body.style.display = 'block';
 
@@ -1228,10 +1158,13 @@ function renderStatusExtras() {
         body.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:6px;"><span class="badge b-gen" id="trendStatusBadge">연동 확인 중</span><div class="trend-legend"><span><i style="background:var(--cyan);"></i>백종원</span><span><i style="background:var(--amber);"></i>더본코리아</span><span><i style="background:var(--red);"></i>논란·고소·벌금</span></div></div><div id="naverTrendChartWrap"></div>`;
         renderNaverTrendChart();
     } else if (activeExtraPanel === 'LAUNCHER') {
+        // V30: @paikscuisine_official · @mrpaik_ 추가
         body.innerHTML = `<div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn" onclick="openSidePopup('https://www.instagram.com/tbk.us/', 'ig_tbkus')">📸 인스타 @tbk.us</button>
+            <button class="btn btn-gold" onclick="openSidePopup('https://www.instagram.com/paikscuisine_official/', 'ig_paik')">📸 @paikscuisine_official</button>
+            <button class="btn btn-gold" onclick="openSidePopup('https://www.instagram.com/mrpaik_/', 'ig_mrpaik')">📸 @mrpaik_ (LA트럭)</button>
+            <button class="btn btn-red" onclick="openSidePopup('https://www.youtube.com/@mr.paik_us_official/streams', 'yt_mrpaik')">🔴 Mr. Paik 라이브</button>
+            <button class="btn" onclick="openSidePopup('https://www.instagram.com/tbk.us/', 'ig_tbkus')">📸 @tbk.us</button>
             <button class="btn" onclick="openSidePopup('https://www.instagram.com/hanshinpocha.duluth/', 'ig_duluth')">📸 둘루스 한신포차</button>
-            <button class="btn" onclick="openSidePopup('https://www.youtube.com/@mr.paik_us_official/streams', 'yt_mrpaik')">▶️ Mr. Paik 라이브</button>
             <button class="btn btn-cyan" onclick="openSidePopup('https://www.google.com/search?q=site:instagram.com+%22Paik+Jong+Won%22+OR+%22%EB%B0%B1%EC%A2%85%EC%9B%90%22&tbs=qdr:m', 'g_insta')">🔎 구글 인스타 1개월</button>
             <button class="btn btn-cyan" onclick="openSidePopup('https://x.com/search?q=%EB%B0%B1%EC%A2%85%EC%9B%90%20(%EB%AF%B8%EA%B5%AD%20OR%20LA%20OR%20%EB%91%98%EB%A3%A8%EC%8A%A4%20OR%20%EB%AA%A9%EA%B2%A9)&f=live', 'x_live')">𝕏 실시간 목격</button>
         </div>`;
@@ -1247,8 +1180,7 @@ function renderNaverTrendChart() {
         wrap.innerHTML = `<div style="font-size:0.8em; color:var(--muted); padding:8px;">DataLab 검색어트렌드 API 데이터를 불러오지 못했습니다.</div>`;
         return;
     }
-    const dates = (trend.series[0].data || []).map(d => d.period);
-    if (dates.length < 2) return;
+    const dates = (trend.series[0].data || []).map(d => d.period); if (dates.length < 2) return;
     const dateIdxMap = new Map(dates.map((d, i) => [d, i])), colors = ['#38bdf8', '#fbbf24', '#ff4d6d'];
     const seriesValues = trend.series.slice(0, 3).map(s => {
         const vals = new Array(dates.length).fill(0);
@@ -1283,11 +1215,14 @@ function renderStatusRadar() {
 
     const subNav = document.getElementById('calSubNavBar');
     const stage = document.getElementById('calMainStage');
+
+    // V30: 다음달(2027년 1월 흑백3 공개)까지 퀵 점프 버튼 포함
     const quickMonths = [];
-    for (let offset = 0; offset >= -3; offset--) {
+    for (let offset = 1; offset >= -3; offset--) {
         const d = new Date(NOW_LOCAL.getFullYear(), NOW_LOCAL.getMonth() + offset, 1);
         quickMonths.push({ y: d.getFullYear(), m: d.getMonth() + 1 });
     }
+    const quarterMonths = quickMonths.slice(0, 4);
 
     if (statusViewMode === 'MONTH') {
         subNav.innerHTML = `
@@ -1298,12 +1233,12 @@ function renderStatusRadar() {
                 <button class="btn btn-gold" style="padding:3px 9px; font-size:0.75em;" onclick="jumpCalMonth(${NOW_LOCAL.getFullYear()}, ${NOW_LOCAL.getMonth() + 1})">오늘</button>
             </div>
             <div class="tab-pills">
-                ${quickMonths.map(qm => `<button class="tab-pill ${qm.y === calYear && qm.m === calMonth ? 'active' : ''}" onclick="jumpCalMonth(${qm.y}, ${qm.m})">${qm.m}월</button>`).join('')}
+                ${quickMonths.map(qm => `<button class="tab-pill ${qm.y === calYear && qm.m === calMonth ? 'active' : ''}" onclick="jumpCalMonth(${qm.y}, ${qm.m})">${qm.y !== NOW_LOCAL.getFullYear() ? `${String(qm.y).slice(2)}.` : ''}${qm.m}월</button>`).join('')}
             </div>`;
         stage.innerHTML = buildSingleMonthHtml(calYear, calMonth, eventsByDate, false);
     } else if (statusViewMode === 'QUARTER') {
-        subNav.innerHTML = `<span style="font-size:0.82em; color:var(--sub); font-weight:700;">🗓️ 최근 4개월 비주얼 캘린더 연속 보기</span><span class="badge b-green">필터 결과 ${filteredEvents.length}건</span>`;
-        stage.innerHTML = quickMonths.map(qm => buildSingleMonthHtml(qm.y, qm.m, eventsByDate, true)).join('');
+        subNav.innerHTML = `<span style="font-size:0.82em; color:var(--sub); font-weight:700;">🗓️ 다음달 예정 ~ 최근 3개월 비주얼 캘린더 연속 보기</span><span class="badge b-green">필터 결과 ${filteredEvents.length}건</span>`;
+        stage.innerHTML = quarterMonths.map(qm => buildSingleMonthHtml(qm.y, qm.m, eventsByDate, true)).join('');
     } else {
         subNav.innerHTML = `<div class="tab-pills"><button class="tab-pill ${activeTimelineDays === 30 ? 'active' : ''}" onclick="setTimelineDays(30)">📅 최근 1개월 (30일)</button><button class="tab-pill ${activeTimelineDays === 90 ? 'active' : ''}" onclick="setTimelineDays(90)">🗓️ 최근 3개월 (90일)</button></div><span style="font-size:0.78em; color:var(--muted);">예정 일정 + 과거 발자취 수직 연표</span>`;
         stage.innerHTML = buildBigTimelineHtml(filteredEvents);
@@ -1317,9 +1252,9 @@ function renderStatusRadar() {
 }
 
 // =============================================================================
-// 🥊 V29 유튜브 12R 전장 (+ R6 유령 조회수 판독기 & Mr. Story 롱폼/쇼츠 필터)
+// 🥊 유튜브 12R 전장 (+ R6 유령 조회수 판독기 & Mr. Story 롱폼/쇼츠 필터)
 // =============================================================================
-function isOznBaekVideo(v) { return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점|예산|흑백|국감|점주|가맹|프랜차이즈|골목|빽햄|원산지|위생|농지|신공|종토방|펨코/.test(v.title || ''); }
+function isOznBaekVideo(v) { return /백종원|더본|쌈밥|대패|모욕죄|변호사|정솔|연돈|볼카츠|고소|빽다방|홍콩반점|예산|흑백|국감|점주|가맹|프랜차이즈|골목|빽햄|원산지|위생|농지|신공|종토방|펨코|청원/.test(v.title || ''); }
 function isMrStoryThebornVideo(v) { return /백종원|더본|홍콩반점|빽다방|빽햄|빽라면|빽짜장|빽보이|연돈|역전우동|새마을|한신포차|tbk|인생\s*목뼈|스페셜\s*한판/i.test(v.title || ''); }
 function getVideoViewsNum(v) { const r = RYD_DATA[v.vid]; return Math.max(Number(v.views_num) || 0, (r && r.ok) ? (Number(r.viewCount) || 0) : 0); }
 
@@ -1332,11 +1267,9 @@ function calcVideoRydSummary(vid) {
 }
 
 function calcCommentDensity(v) {
-    const c = YT_COMMENTS[v.vid];
-    if (!c || !c.ok) return null;
+    const c = YT_COMMENTS[v.vid]; if (!c || !c.ok) return null;
     const vw = getVideoViewsNum(v);
-    const per10k = vw > 0 ? (c.comments / (vw / 10000)) : 0;
-    return { comments: c.comments, raw: c.raw, disabled: !!c.disabled, per10k };
+    return { comments: c.comments, raw: c.raw, disabled: !!c.disabled, per10k: vw > 0 ? (c.comments / (vw / 10000)) : 0 };
 }
 
 function getBattleVideoSlices() {
@@ -1389,8 +1322,6 @@ function renderBattleScoreboard() {
     const [r3L, r3C] = judge(O.likesPer10k > P.likesPer10k, P.likesPer10k > O.likesPer10k), r3S = Math.round((O.likesPer10k / ((O.likesPer10k + P.likesPer10k) || 1)) * 100);
     const [r4L, r4C] = judge(O.rawD < P.rawD, P.rawD < O.rawD), r4S = Math.round((O.rawD / ((O.rawD + P.rawD) || 1)) * 100);
     const [r5L, r5C] = judge(O.aceViews > P.aceViews, P.aceViews > O.aceViews), r5S = Math.round((O.aceViews / ((O.aceViews + P.aceViews) || 1)) * 100);
-
-    // R6. 💬 댓글 밀도전 (1만뷰당 댓글 수 — 유령 조회수 판독)
     const oC = O.commentsPer10k, pC = P.commentsPer10k;
     const [r6L, r6C] = (oC !== null && pC !== null) ? judge(oC > pC, pC > oC) : ['⏳ 스캔중', 'rw-draw'];
     const r6S = (oC !== null && pC !== null) ? Math.round((oC / ((oC + pC) || 1)) * 100) : 50;
@@ -1415,9 +1346,7 @@ function renderBattleScoreboard() {
 
     renderMomentumChart(oznVids, paikVids);
     document.getElementById('kpiRydMain').innerHTML = `<span style="color:var(--green)">${oAppStr}</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--red)">${pAppStr}</span>`;
-    document.getElementById('kpiRydSub').textContent = (oC !== null && pC !== null)
-        ? `💬 ${oC.toFixed(1)} vs ${pC.toFixed(1)}/만뷰`
-        : `👎${O.rawD.toLocaleString()} vs 👎${P.rawD.toLocaleString()}`;
+    document.getElementById('kpiRydSub').textContent = (oC !== null && pC !== null) ? `💬 ${oC.toFixed(1)} vs ${pC.toFixed(1)}/만뷰` : `👎${O.rawD.toLocaleString()} vs 👎${P.rawD.toLocaleString()}`;
     document.getElementById('kpiRydViewsSub').textContent = `평균 ${fmtNumKo(O.avgViews)} vs ${fmtNumKo(P.avgViews)}`;
 }
 
@@ -1426,19 +1355,15 @@ function renderMomentumChart(oznVids, paikVids) {
     const maxCpm = Math.max(10, ...[...oznVids, ...paikVids].map(v => { const c = calcCommentDensity(v); return c ? c.per10k : 0; }));
     const buildSide = (vids, label, colorVar, isGreen) => {
         const barsHtml = vids.map((v, idx) => {
-            const vw = getVideoViewsNum(v), s = calcVideoRydSummary(v.vid), c = calcCommentDensity(v);
-            const rydPct = (s && s.pct !== null) ? s.pct : null;
+            const vw = getVideoViewsNum(v), s = calcVideoRydSummary(v.vid), c = calcCommentDensity(v), rydPct = (s && s.pct !== null) ? s.pct : null;
             let hPct = 10, topVal = '-', barColor = isGreen ? 'linear-gradient(180deg, #34d399, #059669)' : 'linear-gradient(180deg, #ff6b81, #be123c)';
             if (chartMetric === 'VIEWS') { hPct = Math.max(6, Math.round((vw / maxViews) * 100)); topVal = fmtNumKo(vw); }
             else if (chartMetric === 'RYD') {
                 if (rydPct !== null) { hPct = Math.max(6, Math.round(rydPct)); topVal = Math.round(rydPct) + '%'; barColor = rydPct >= 70 ? 'linear-gradient(180deg, #34d399, #059669)' : (rydPct >= 40 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)'); }
                 else { hPct = 8; topVal = '…'; barColor = '#334155'; }
             } else {
-                if (c) {
-                    hPct = Math.max(6, Math.round((c.per10k / maxCpm) * 100));
-                    topVal = c.per10k.toFixed(1);
-                    barColor = c.per10k >= 15 ? 'linear-gradient(180deg, #34d399, #059669)' : (c.per10k >= 5 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)');
-                } else { hPct = 8; topVal = '…'; barColor = '#334155'; }
+                if (c) { hPct = Math.max(6, Math.round((c.per10k / maxCpm) * 100)); topVal = c.per10k.toFixed(1); barColor = c.per10k >= 15 ? 'linear-gradient(180deg, #34d399, #059669)' : (c.per10k >= 5 ? 'linear-gradient(180deg, #fbbf24, #d97706)' : 'linear-gradient(180deg, #ff4d6d, #9f1239)'); }
+                else { hPct = 8; topVal = '…'; barColor = '#334155'; }
             }
             const cTip = c ? ` | 댓글 ${c.comments.toLocaleString()}개 (${c.per10k.toFixed(1)}/만뷰)` : '';
             return `<div class="m-bar-col" title="${escHtml(`#${idx + 1}: ${v.title} | ${v.date} | 조회 ${v.views}${cTip}`)}" onclick="playInlineVideo('${v.vid}', '${escJsAttr(v.title)}')"><span class="m-bar-val">${topVal}</span><div class="m-bar-fill" style="height:${hPct}%; background:${barColor};"></div><span class="m-bar-idx">#${idx + 1}</span></div>`;
@@ -1450,15 +1375,7 @@ function renderMomentumChart(oznVids, paikVids) {
 }
 
 function setBattleScope(scope) { battleScope = scope; ['btnBattleBaekOnly', 'btnBattleAll12', 'btnBattleShort4'].forEach((id, i) => document.getElementById(id).classList.toggle('active', ['BAEK_ONLY', 'ALL12', 'SHORT4'][i] === scope)); renderBattleScoreboard(); }
-function setChartMetric(metric) {
-    chartMetric = metric;
-    ['btnChartViews', 'btnChartRyd', 'btnChartComments'].forEach((id, i) => {
-        const el = document.getElementById(id);
-        if (el) el.classList.toggle('active', ['VIEWS', 'RYD', 'COMMENTS'][i] === metric);
-    });
-    renderBattleScoreboard();
-}
-
+function setChartMetric(metric) { chartMetric = metric; ['btnChartViews', 'btnChartRyd', 'btnChartComments'].forEach((id, i) => { const el = document.getElementById(id); if (el) el.classList.toggle('active', ['VIEWS', 'RYD', 'COMMENTS'][i] === metric); }); renderBattleScoreboard(); }
 function setMrStoryFormat(fmt) { mrStoryFormatFilter = fmt; renderYtArena(); }
 function toggleMrStoryBaekOnly() { mrStoryBaekOnly = !mrStoryBaekOnly; renderYtArena(); }
 
@@ -1472,16 +1389,11 @@ function buildRydMicroBarHtml(vid, showPlaceholder) {
 }
 
 function buildCommentBadgeHtml(v) {
-    const c = calcCommentDensity(v);
-    if (!c) return '';
+    const c = calcCommentDensity(v); if (!c) return '';
     if (c.disabled) return `<span class="ghost-badge ghost-sus">🔇 댓글중지</span>`;
     const vw = getVideoViewsNum(v);
-    if (vw >= 50000 && c.per10k < 4.5) {
-        return `<span class="ghost-badge ghost-sus" title="조회수 대비 댓글 밀도 극저 (스폰서·검열 의심)">💬 ${c.comments.toLocaleString()} · ${c.per10k.toFixed(1)}/만 👻유령의심</span>`;
-    }
-    if (c.per10k >= 15) {
-        return `<span class="ghost-badge ghost-org" title="높은 실유저 댓글 참여도">💬 ${c.comments.toLocaleString()} · ${c.per10k.toFixed(1)}/만 🔥오가닉</span>`;
-    }
+    if (vw >= 50000 && c.per10k < 4.5) return `<span class="ghost-badge ghost-sus" title="조회수 대비 댓글 밀도 극저 (스폰서·검열 의심)">💬 ${c.comments.toLocaleString()} · ${c.per10k.toFixed(1)}/만 👻유령의심</span>`;
+    if (c.per10k >= 15) return `<span class="ghost-badge ghost-org" title="높은 실유저 댓글 참여도">💬 ${c.comments.toLocaleString()} · ${c.per10k.toFixed(1)}/만 🔥오가닉</span>`;
     return `<span class="ghost-badge" style="background:#1a2233; color:var(--sub);">💬 ${c.comments.toLocaleString()} (${c.per10k.toFixed(1)}/만)</span>`;
 }
 
@@ -1498,10 +1410,7 @@ function toggleExpandChannel(chKey) { expandedChannels[chKey] = !expandedChannel
 
 function renderYtArena() {
     const buildGroup = (grp) => YT_CHANNELS.filter(c => c.group === grp).map(ch => {
-        const isMain = (ch.key === 'OZN' || ch.key === 'PAIK');
-        const isMrStory = (ch.key === 'MRSTORY');
-        const isExp = !!expandedChannels[ch.key];
-
+        const isMain = (ch.key === 'OZN' || ch.key === 'PAIK'), isMrStory = (ch.key === 'MRSTORY'), isExp = !!expandedChannels[ch.key];
         let vids = ch.videos || [];
         if (isMrStory) {
             vids = vids.filter(v => {
@@ -1512,23 +1421,12 @@ function renderYtArena() {
                 return true;
             });
         }
-
         const status = ch.is_live ? `<span style="color:var(--green); font-size:0.74em; font-weight:700;">● LIVE (${vids.length}편)</span>` : `<span style="color:var(--muted); font-size:0.74em;">○ 스냅샷 (${vids.length}편)</span>`;
         const badge = ch.key === 'PAIK' ? `<span class="badge b-risk" style="font-size:0.7em;">스폰서·댓글통제 · 12R</span>`
             : (ch.key === 'OZN' ? `<span class="badge b-green" style="font-size:0.7em;">오가닉 · 12R</span>`
                 : (isMrStory ? `<span class="badge b-pr" style="font-size:0.7em;">롱폼+쇼츠 실물리뷰</span>` : ''));
         const expBtn = (isMain || isMrStory) ? `<button class="btn" style="padding:2px 7px; font-size:0.72em;" onclick="toggleExpandChannel('${ch.key}')">${isExp ? '▲ 접기' : `▼ 모두 펼치기`}</button>` : '';
-
-        const mrStoryFilterBar = isMrStory ? `
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px; padding:6px 8px; background:#0b0f18; border-radius:8px; border:1px solid #1f293d;">
-                <div class="tab-pills">
-                    <button class="tab-pill ${mrStoryFormatFilter === 'ALL' ? 'active' : ''}" onclick="setMrStoryFormat('ALL')">전체</button>
-                    <button class="tab-pill ${mrStoryFormatFilter === 'LONG' ? 'active' : ''}" onclick="setMrStoryFormat('LONG')">🎬 롱폼만</button>
-                    <button class="tab-pill ${mrStoryFormatFilter === 'SHORT' ? 'active' : ''}" onclick="setMrStoryFormat('SHORT')">⚡ 쇼츠만</button>
-                </div>
-                <button class="btn ${mrStoryBaekOnly ? 'btn-gold' : ''}" style="padding:2px 8px; font-size:0.72em;" onclick="toggleMrStoryBaekOnly()">🎯 더본·백종원만: ${mrStoryBaekOnly ? 'ON' : 'OFF'}</button>
-            </div>` : '';
-
+        const mrStoryFilterBar = isMrStory ? `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px; padding:6px 8px; background:#0b0f18; border-radius:8px; border:1px solid #1f293d;"><div class="tab-pills"><button class="tab-pill ${mrStoryFormatFilter === 'ALL' ? 'active' : ''}" onclick="setMrStoryFormat('ALL')">전체</button><button class="tab-pill ${mrStoryFormatFilter === 'LONG' ? 'active' : ''}" onclick="setMrStoryFormat('LONG')">🎬 롱폼만</button><button class="tab-pill ${mrStoryFormatFilter === 'SHORT' ? 'active' : ''}" onclick="setMrStoryFormat('SHORT')">⚡ 쇼츠만</button></div><button class="btn ${mrStoryBaekOnly ? 'btn-gold' : ''}" style="padding:2px 8px; font-size:0.72em;" onclick="toggleMrStoryBaekOnly()">🎯 더본·백종원만: ${mrStoryBaekOnly ? 'ON' : 'OFF'}</button></div>` : '';
         return `<div><div class="ch-header-bar"><div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;"><a href="${ch.handle}" target="_blank">${escHtml(ch.name)} ↗</a>${badge}</div><div style="display:flex; align-items:center; gap:7px;">${expBtn}${status}</div></div>${mrStoryFilterBar}<div class="${(isMain || isMrStory) ? ('ch-scroll-wrap' + (isExp ? ' expanded' : '')) : ''}">${vids.map((v, i) => buildCompactYtRowHtml(v, '', isMain || isMrStory, isMain ? i : null)).join('') || '<div style="padding:12px; font-size:0.8em; color:var(--muted);">해당 필터 조건의 영상이 없습니다.</div>'}</div></div>`;
     }).join('');
     document.getElementById('ytCriticArena').innerHTML = buildGroup('CRITIC');
@@ -1566,26 +1464,15 @@ async function refreshRydFromBrowser(forceAll = false) {
     }
 }
 
-// 💬 V29 실시간 댓글 수 비동기 스캔 (오재나 12편 + 백종원 12편 + Mr. Story 6편)
 async function refreshCommentsFromServer(forceAll = false) {
     const badge = document.getElementById('commentStatusBadge');
-    if (window.location.protocol === 'file:') {
-        if (badge) badge.textContent = '💬 로컬모드 미지원';
-        return;
-    }
+    if (window.location.protocol === 'file:') { if (badge) badge.textContent = '💬 로컬모드 미지원'; return; }
     const targetVids = [], seen = new Set();
     YT_CHANNELS.forEach(ch => {
         const cap = (ch.key === 'OZN' || ch.key === 'PAIK') ? 12 : (ch.key === 'MRSTORY' ? 6 : 0);
-        if (cap > 0) {
-            (ch.videos || []).slice(0, cap).forEach(v => {
-                if (v.vid && !seen.has(v.vid) && (forceAll || !YT_COMMENTS[v.vid] || !YT_COMMENTS[v.vid].ok)) {
-                    seen.add(v.vid); targetVids.push(v.vid);
-                }
-            });
-        }
+        if (cap > 0) (ch.videos || []).slice(0, cap).forEach(v => { if (v.vid && !seen.has(v.vid) && (forceAll || !YT_COMMENTS[v.vid] || !YT_COMMENTS[v.vid].ok)) { seen.add(v.vid); targetVids.push(v.vid); } });
     });
     if (!targetVids.length) return;
-
     let doneCnt = 0;
     for (let i = 0; i < targetVids.length; i += 8) {
         const chunk = targetVids.slice(i, i + 8);
@@ -1594,17 +1481,12 @@ async function refreshCommentsFromServer(forceAll = false) {
             const res = await fetch(`${window.location.pathname}?action=yt_comments&vids=${encodeURIComponent(chunk.join(','))}`);
             if (res.ok) {
                 const map = await res.json();
-                Object.entries(map).forEach(([vid, info]) => {
-                    if (info && info.ok) { YT_COMMENTS[vid] = info; doneCnt++; }
-                });
+                Object.entries(map).forEach(([vid, info]) => { if (info && info.ok) { YT_COMMENTS[vid] = info; doneCnt++; } });
             }
         } catch (e) {}
         renderBattleScoreboard(); renderYtArena(); renderOverviewYt(currentOverviewYtGroup);
     }
-    if (badge) {
-        badge.className = doneCnt > 0 ? 'badge b-green' : 'badge b-gen';
-        badge.textContent = doneCnt > 0 ? `💬 댓글 밀도 ${doneCnt}편 판독 완료` : '💬 댓글 수집 대기';
-    }
+    if (badge) { badge.className = doneCnt > 0 ? 'badge b-green' : 'badge b-gen'; badge.textContent = doneCnt > 0 ? `💬 댓글 밀도 ${doneCnt}편 판독 완료` : '💬 댓글 수집 대기'; }
 }
 
 // =============================================================================
@@ -1613,7 +1495,7 @@ async function refreshCommentsFromServer(forceAll = false) {
 function classifyForensicCat(title) {
     const t = String(title || '');
     if (/소유진|비위|실물|인격|애미|개병신|연대|한마디/.test(t)) return 'OWNER';
-    if (/고소|횡령|오재나|법무법인|식약처|예산|영양사|주작|점주|데스노트|청주|로펌|벌금|과징금/.test(t)) return 'LEGAL';
+    if (/고소|횡령|오재나|법무법인|식약처|예산|영양사|주작|점주|데스노트|청주|로펌|벌금|과징금|청원/.test(t)) return 'LEGAL';
     if (/호텔|리뷰|후기|카레|족발|우지커피|텍갈이|커피믹스|새마을|피자배달|미니/.test(t)) return 'REVIEW';
     return 'BIZ';
 }
@@ -1738,7 +1620,7 @@ function addRadarKw(type) {
 }
 function removeRadarKw(type, idx) { userRadarKw[type].splice(idx, 1); localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw)); renderRadarTags(); recomputeRadarKeywords(); }
 function resetRadarDefault() { localStorage.removeItem(RADAR_STORAGE_KEY); userRadarKw = JSON.parse(JSON.stringify(DEFAULT_RADAR_KW)); renderRadarTags(); recomputeRadarKeywords(); }
-function copyAllPythonConfig() { navigator.clipboard.writeText("NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4)).then(() => alert("✅ V29 파이썬 설정 코드가 클립보드에 복사되었습니다!")); }
+function copyAllPythonConfig() { navigator.clipboard.writeText("NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4)).then(() => alert("✅ V30 파이썬 설정 코드가 클립보드에 복사되었습니다!")); }
 function switchChart(url, btn) { document.getElementById('stockChartImg').src = url; btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
 
 // =============================================================================
