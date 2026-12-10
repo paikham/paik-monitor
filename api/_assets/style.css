@@ -927,3 +927,37 @@ button { font-family: inherit; }
     padding: 7px 10px; margin-bottom: 10px; border-radius: 8px;
     background: #0a0e17; border: 1px dashed #24314a; font-size: 0.75em;
 }
+
+/* ============================================================================= */
+/* 🎯 V31 더본뉴스 분류 확신도(%) 배지 & 점수 분석 바 */
+/* ============================================================================= */
+.conf-pill {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 0.7em; font-weight: 800; padding: 1px 6px; border-radius: 5px;
+    letter-spacing: -0.2px; cursor: help;
+}
+.conf-high {
+    background: rgba(16, 185, 129, 0.14); color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.conf-mid {
+    background: rgba(56, 189, 248, 0.12); color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.32);
+}
+.conf-low {
+    background: rgba(251, 191, 36, 0.16); color: #fbbf24;
+    border: 1px dashed rgba(251, 191, 36, 0.65);
+}
+.conf-manual {
+    background: rgba(192, 132, 252, 0.18); color: #e9d5ff;
+    border: 1px solid rgba(192, 132, 252, 0.45);
+}
+
+.reader-score-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    margin-top: 6px; padding-top: 6px; border-top: 1px dashed #243047;
+}
+.reader-score-cell {
+    background: #0a0e17; border: 1px solid #1d2638; border-radius: 6px;
+    padding: 4px 7px; font-size: 0.74em; display: flex; justify-content: space-between;
+}
