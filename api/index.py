@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
 # ==============================================================================
-# 🎯 [사용자 직접 관리 구역 1] 뉴스 논조 & 감시 라인 키워드 사전 (V30)
+# 🎯 [사용자 직접 관리 구역 1] 더본뉴스 논조 & 감시 라인 키워드 사전 (V31)
 # ==============================================================================
 NEWS_KEYWORDS = {
     "RISK": [
@@ -26,7 +26,8 @@ NEWS_KEYWORDS = {
         "타격", "순감소", "순감", "꺾였다", "청구포기", "패소", "원산지", "퇴출", "일침",
         "불똥", "악재", "가중", "무색", "위축", "흔들", "입틀막", "논란", "보복출점",
         "본업 줄", "수익화 시계", "홍보보다", "쪼그라든", "적자 장기화", "폐점 비율",
-        "성장 공식 흔들", "3강 체제 균열", "600억 증발", "동시 폐점"
+        "성장 공식 흔들", "3강 체제 균열", "600억 증발", "동시 폐점", "비꼰 댓글",
+        "뼈 때리는", "얼굴 쏙 빠진", "증거개시"
     ],
     "SHIELD": [
         "최훈민", "최훈민의 심연", "Oh!쎈 이슈", "백종원을 죽이려는 사람들",
@@ -45,7 +46,8 @@ NEWS_KEYWORDS = {
         "프로모션", "파격딜", "이벤트", "특가", "상생", "협약", "MOU", "선보", "강화",
         "확대", "진출", "개최", "성료", "승부수", "성공", "뚫는다", "유통망", "블루오션",
         "완판", "일일 배달", "라이더 변신", "통영굴짬뽕", "연착륙", "미니언즈", "들썩",
-        "인구소멸", "K-로컬", "ESG", "씨앗호떡", "계란빵"
+        "인구소멸", "K-로컬", "ESG", "씨앗호떡", "계란빵", "마데핫리뷰", "노하우 폭발",
+        "서비스·노하우", "롤링파스타", "홈파티"
     ],
     "SPAM": [
         "카지노", "토토", "바카라", "첫충", "슬롯", "파워볼", "홀덤", "배팅"
@@ -65,7 +67,7 @@ RADAR_KEYWORDS = {
         "안성재", "혐의", "연돈", "오너", "빽다방", "홍콩반점", "연돈볼카츠", "새마을식당",
         "골목식당", "오너리스크", "소유진", "김재환", "오재나", "탐코", "상하이", "청두",
         "태국", "예산", "LA", "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크",
-        "인구소멸", "국민청원", "이연복"
+        "인구소멸", "국민청원", "이연복", "목란", "롤링파스타"
     ],
     "STOP": [
         "단독", "포토", "칼럼", "데스크칼럼", "인터뷰", "기획", "속보", "신고", "직원", "일반",
@@ -107,41 +109,50 @@ DOMAIN_PRESS_MAP = {
     'osen.co.kr': 'OSEN', 'imaeil.com': '매일신문', 'hani.co.kr': '한겨레',
     'khan.co.kr': '경향신문', 'sports.khan.co.kr': '스포츠경향', 'heraldcorp.com': '헤럴드경제',
     'heraldmuse.com': '헤럴드뮤즈', 'zdnet.co.kr': '지디넷코리아', 'munhwa.com': '문화일보',
-    'kyeonggi.com': '경기일보', 'sbs.co.kr': 'SBS', 'imbc.com': 'MBC', 'kbs.co.kr': 'KBS',
-    'jtbc.co.kr': 'JTBC', 'ytn.co.kr': 'YTN', 'donga.com': '동아일보', 'weekly.donga.com': '주간동아',
-    'joongang.co.kr': '중앙일보', 'fnnews.com': '파이낸셜뉴스', 'asiae.co.kr': '아시아경제',
-    'etoday.co.kr': '이투데이', 'newspim.com': '뉴스핌', 'dealsite.co.kr': '딜사이트',
-    'topstarnews.net': '톱스타뉴스', 'xportsnews.com': '엑스포츠뉴스', 'tvreport.co.kr': 'TV리포트',
-    'sportschosun.com': '스포츠조선', 'newdaily.co.kr': '뉴데일리', 'econovill.com': '이코노믹리뷰',
-    'greened.kr': '녹색경제신문', 'm-i.kr': '매일일보', 'shinailbo.co.kr': '신아일보',
-    'businesspost.co.kr': '비즈니스포스트', 'bbsi.co.kr': 'BBS불교방송', 'kpinews.kr': 'KPI뉴스',
-    'dt.co.kr': '디지털타임스', 'etnews.com': '전자신문', 'nocutnews.co.kr': '노컷뉴스',
-    'ohmynews.com': '오마이뉴스', 'sisajournal.com': '시사저널', 'mediatoday.co.kr': '미디어오늘',
-    'mhnse.com': 'MHN스포츠', 'newsworker.co.kr': '뉴스워커', 'primeeconomy.co.kr': '프라임경제',
-    'newsprime.co.kr': '프라임경제', 'dhnews.co.kr': '동행일보', 'tvdaily.co.kr': '티브이데일리',
-    'speconomy.com': '스페셜타임스', 'bntnews.co.kr': 'bnt뉴스', 'tjb.co.kr': 'TJB',
-    'pointdaily.co.kr': '포인트데일리', 'autodaily.co.kr': '엠투데이', 'm-today.co.kr': '엠투데이',
-    'finomy.com': '현대경제신문', 'businessplus.kr': '비즈니스플러스', 'sidae.com': '시대일보',
-    'econoco.kr': '이코노코', 'econonews.co.kr': '이코노뉴스', 'insight.co.kr': '인사이트',
-    'insightkorea.co.kr': '인사이트코리아', 'dailian.co.kr': '데일리안', 'cstimes.com': '컨슈머타임스',
-    'discoverynews.kr': '디스커버리뉴스', 'gokorea.kr': '공감신문', 'weeklytoday.com': '위클리오늘',
-    'weekly.cnbnews.com': 'CNB저널', 'weekly.hankooki.com': '주간한국', 'ppss.kr': 'ㅍㅍㅅㅅ',
-    'inews24.com': '아이뉴스24', 'maxmovie.com': '맥스무비', 'newstap.co.kr': '뉴스탭',
-    'mydaily.co.kr': '마이데일리', 'ddaily.co.kr': '디지털데일리', 'youthdaily.co.kr': '청년일보',
-    'spotvnews.co.kr': 'SPOTV NEWS', 'lawissue.co.kr': '로이슈', 'daily.hankooki.com': '데일리한국',
-    'jnilbo.com': '전남일보', 'biztribune.co.kr': '비즈트리뷴', 'newsworks.co.kr': '뉴스웍스',
-    'joongdo.co.kr': '중도일보', 'segye.com': '세계일보', 'seoul.co.kr': '서울신문',
-    'sportsseoul.com': '스포츠서울', 'bizwatch.co.kr': '비즈워치', 'famtimes.co.kr': '팸타임스',
-    'starnewskorea.com': '스타뉴스', 'koreadaily.com': '미주중앙일보', 'koreatimes.com': '미주한국일보',
-    'atlantachosun.com': '애틀랜타조선',
-    # V30 추가 매핑 (비즈월드 중복 해소 및 영문 도메인 한글화)
+    'kyeonggi.com': '경기일보', 'sbs.co.kr': 'SBS', 'news.sbs.co.kr': 'SBS',
+    'imbc.com': 'MBC', 'kbs.co.kr': 'KBS', 'jtbc.co.kr': 'JTBC', 'ytn.co.kr': 'YTN',
+    'donga.com': '동아일보', 'weekly.donga.com': '주간동아', 'joongang.co.kr': '중앙일보',
+    'fnnews.com': '파이낸셜뉴스', 'asiae.co.kr': '아시아경제', 'etoday.co.kr': '이투데이',
+    'newspim.com': '뉴스핌', 'dealsite.co.kr': '딜사이트', 'topstarnews.net': '톱스타뉴스',
+    'xportsnews.com': '엑스포츠뉴스', 'tvreport.co.kr': 'TV리포트', 'sportschosun.com': '스포츠조선',
+    'newdaily.co.kr': '뉴데일리', 'econovill.com': '이코노믹리뷰', 'greened.kr': '녹색경제신문',
+    'm-i.kr': '매일일보', 'shinailbo.co.kr': '신아일보', 'businesspost.co.kr': '비즈니스포스트',
+    'bbsi.co.kr': 'BBS불교방송', 'kpinews.kr': 'KPI뉴스', 'dt.co.kr': '디지털타임스',
+    'etnews.com': '전자신문', 'nocutnews.co.kr': '노컷뉴스', 'ohmynews.com': '오마이뉴스',
+    'sisajournal.com': '시사저널', 'mediatoday.co.kr': '미디어오늘', 'mhnse.com': 'MHN스포츠',
+    'newsworker.co.kr': '뉴스워커', 'primeeconomy.co.kr': '프라임경제', 'newsprime.co.kr': '프라임경제',
+    'dhnews.co.kr': '동행일보', 'tvdaily.co.kr': '티브이데일리', 'speconomy.com': '스페셜타임스',
+    'bntnews.co.kr': 'bnt뉴스', 'tjb.co.kr': 'TJB', 'pointdaily.co.kr': '포인트데일리',
+    'autodaily.co.kr': '엠투데이', 'm-today.co.kr': '엠투데이', 'finomy.com': '현대경제신문',
+    'businessplus.kr': '비즈니스플러스', 'sidae.com': '시대일보', 'econoco.kr': '이코노코',
+    'econonews.co.kr': '이코노뉴스', 'insight.co.kr': '인사이트', 'insightkorea.co.kr': '인사이트코리아',
+    'dailian.co.kr': '데일리안', 'cstimes.com': '컨슈머타임스', 'discoverynews.kr': '디스커버리뉴스',
+    'gokorea.kr': '공감신문', 'weeklytoday.com': '위클리오늘', 'weekly.cnbnews.com': 'CNB저널',
+    'weekly.hankooki.com': '주간한국', 'ppss.kr': 'ㅍㅍㅅㅅ', 'inews24.com': '아이뉴스24',
+    'maxmovie.com': '맥스무비', 'newstap.co.kr': '뉴스탭', 'mydaily.co.kr': '마이데일리',
+    'ddaily.co.kr': '디지털데일리', 'youthdaily.co.kr': '청년일보', 'spotvnews.co.kr': 'SPOTV NEWS',
+    'lawissue.co.kr': '로이슈', 'daily.hankooki.com': '데일리한국', 'jnilbo.com': '전남일보',
+    'biztribune.co.kr': '비즈트리뷴', 'newsworks.co.kr': '뉴스웍스', 'joongdo.co.kr': '중도일보',
+    'segye.com': '세계일보', 'seoul.co.kr': '서울신문', 'sportsseoul.com': '스포츠서울',
+    'bizwatch.co.kr': '비즈워치', 'famtimes.co.kr': '팸타임스', 'starnewskorea.com': '스타뉴스',
+    'koreadaily.com': '미주중앙일보', 'koreatimes.com': '미주한국일보', 'atlantachosun.com': '애틀랜타조선',
     'bizwnews.com': '비즈월드', 'newsway.co.kr': '뉴스웨이', 'tf.co.kr': '더팩트',
     'economist.co.kr': '이코노미스트', 'kdfnews.com': '한국면세뉴스', 'ekn.kr': '에너지경제',
     'beyondpost.co.kr': '비욘드포스트', 'srtimes.kr': 'SR타임스', 'joongangenews.com': '중앙이코노미뉴스',
     'gpkorea.com': '지피코리아', 'sisafocus.co.kr': '시사포커스', 'megaeconomy.co.kr': '메가경제',
     'mediawatch.kr': '미디어워치', 'tenasia.co.kr': '텐아시아', 'tenasia.hankyung.com': '텐아시아',
-    'mediaus.co.kr': '미디어스', 'tvchosun.com': 'TV조선', 'ifm.kr': '경인방송'
+    'mediaus.co.kr': '미디어스', 'tvchosun.com': 'TV조선', 'ifm.kr': '경인방송',
+    # V31 추가 한글 매체명 매핑
+    'smartbizn.com': '스마트비즈', 'the-biz.kr': '더비즈', 'radiokorea.com': '라디오코리아',
+    'socialvalue.kr': '소셜밸류', 'newsspace.kr': '뉴스스페이스', 'mildeconomy.com': '마일드경제',
+    'realfood.co.kr': '리얼푸드', 'goodkyung.com': '굿모닝경제', 'newsen.com': '뉴스엔',
+    'isplus.com': '일간스포츠', 'ajunews.com': '아주경제'
 }
+
+NEWS_TITLE_WHITELIST = [
+    '백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당',
+    '빽보이', '신공', '역전우동', '흑백요리사', '한신포차', '롤링파스타'
+]
 
 def load_asset(filename):
     candidates = [
@@ -178,6 +189,15 @@ def guess_press_from_url(url):
     except Exception:
         return '언론보도'
 
+def normalize_press_name(press_raw):
+    p = str(press_raw or '').strip()
+    if not p:
+        return '언론보도'
+    # 구글 RSS가 'news.sbs.co.kr', 'www.famtimes.co.kr'처럼 도메인 그대로 줄 때 한글화
+    if '.' in p and ' ' not in p:
+        return guess_press_from_url('https://' + p)
+    return p
+
 def parse_pubdate_to_kst(pub_str):
     if not pub_str:
         return '최신', 0
@@ -191,7 +211,6 @@ def parse_pubdate_to_kst(pub_str):
         return str(pub_str)[:16], 0
 
 def normalize_dedup_title(title):
-    # V30: 대괄호 말머리·말줄임표 차이로 같은 기사(예: 비즈월드)가 2건 갈라지는 문제 방지
     t = re.sub(r'^(\[[^\]]+\]|영상|포토|속보|단독)\s*', '', str(title or '').strip())
     return re.sub(r'[^가-힣a-zA-Z0-9]', '', t).lower()[:20]
 
@@ -246,7 +265,7 @@ def get_dc_best_posts_with_page2():
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
     return p1, p2_meta, p2
 
-# --- 2. V30 하이브리드 뉴스 수집 (단독 더본코리아 · ESG · 폐점 보강) ---
+# --- 2. V31 하이브리드 더본뉴스 수집 (흑백3 네이버 리드문 병합 추가) ---
 def naver_api_hub_get(endpoint, params):
     if not (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET):
         return None
@@ -287,7 +306,7 @@ def fetch_naver_hub_news_query(q_str, display=25, sort='date'):
     for it in data['items']:
         title = strip_html_tags(it.get('title', ''))
         if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]): continue
-        if not any(k in title for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사', '한신포차']): continue
+        if not any(k in title for k in NEWS_TITLE_WHITELIST): continue
         orig_link = it.get('originallink') or it.get('link') or '#'
         naver_link = it.get('link') or orig_link
         press = guess_press_from_url(orig_link)
@@ -313,6 +332,7 @@ def fetch_bing_rss_query(q_str, mkt='ko-KR'):
                 if qs.get('url'): real_url = qs['url'][0]
             except Exception: pass
             if press == 'Bing뉴스': press = guess_press_from_url(real_url)
+            else: press = normalize_press_name(press)
             snippet = clean_snippet_text(getattr(entry, 'summary', ''), title, press)
             date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({'pure_title': title, 'title': title, 'press': press, 'link': real_url, 'read_url': real_url, 'orig_link': real_url, 'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['B']})
@@ -329,8 +349,9 @@ def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko', limit=32):
             full_t = strip_html_tags(getattr(entry, 'title', ''))
             if not full_t or any(sp in full_t for sp in NEWS_KEYWORDS["SPAM"]): continue
             parts = full_t.rsplit(' - ', 1)
-            press = parts[1].strip() if len(parts) > 1 else '뉴스'
-            pure_t = clean_press_suffix(parts[0], press)
+            raw_press = parts[1].strip() if len(parts) > 1 else '뉴스'
+            press = normalize_press_name(raw_press)
+            pure_t = clean_press_suffix(parts[0], raw_press)
             snippet = clean_snippet_text(getattr(entry, 'summary', ''), pure_t, press)
             date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({'pure_title': pure_t, 'title': pure_t, 'press': press, 'link': entry.link, 'read_url': entry.link, 'orig_link': entry.link, 'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['G']})
@@ -344,8 +365,9 @@ def get_latest_news():
         futs = []
         if has_naver_key:
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 더본코리아", 30, 'date')))
-            # V30 추가: 제목에 '백종원' 없이 '더본코리아'만 있는 ESG·실적·폐점 기획 기사 포착
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아", 30, 'date')))
+            # V31 추가: 구글 단독 흑백3 기사에 네이버 리드문 미리보기를 자동 결합
+            futs.append(('N', ex.submit(fetch_naver_hub_news_query, "흑백요리사3", 25, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 벌금", 20, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 고소", 20, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 억까 비방", 15, 'date')))
@@ -362,7 +384,7 @@ def get_latest_news():
 
     dedup = {}
     for item in pooled:
-        if not any(k in item['pure_title'] for k in ['백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당', '빽보이', '신공', '역전우동', '흑백요리사', '한신포차']): continue
+        if not any(k in item['pure_title'] for k in NEWS_TITLE_WHITELIST): continue
         key = normalize_dedup_title(item['pure_title'])
         if not key: continue
         if key not in dedup: dedup[key] = item
@@ -375,7 +397,7 @@ def get_latest_news():
                 ex_item['read_url'], ex_item['link'] = item['read_url'], item['link']
             elif 'news.google.com' in ex_item.get('read_url', '') and 'news.google.com' not in item.get('read_url', ''):
                 ex_item['read_url'], ex_item['link'] = item['read_url'], item['link']
-            if re.match(r'^[A-Z0-9_-]+$', ex_item.get('press', '')) and not re.match(r'^[A-Z0-9_-]+$', item.get('press', '')):
+            if re.match(r'^[A-Z0-9_.-]+$', ex_item.get('press', '')) and not re.match(r'^[A-Z0-9_.-]+$', item.get('press', '')):
                 ex_item['press'] = item['press']
             if item.get('_ts', 0) > ex_item.get('_ts', 0):
                 ex_item['_ts'], ex_item['date'] = item['_ts'], item['date']
@@ -407,7 +429,7 @@ MOVEMENT_EVENT_RULES = [
 MOVEMENT_NOISE_RE = re.compile(
     r'Bashing|Online\s*Community\s*Meme|죽이려는\s*사람들|백종원\s*까기|죽을\s*죄|음모론|모욕죄|무더기\s*고소|'
     r'벌금\s*1400|벌금형\s*확정|개인정보\s*유출|적자\s*수렁|가맹점\s*\d+곳|허위광고|불기소|재판행|송치|'
-    r'원산지.*위반|국내.*휘청|베트남산.*새우|자연산\s*새우|중국산\s*메주|홍보보다\s*식자재|본업\s*줄었|억까|묻지마',
+    r'원산지.*위반|국내.*휘청|베트남산.*새우|자연산\s*새우|중국산\s*메주|홍보보다\s*식자재|본업\s*줄었|억까|묻지마|파브리|롤링파스타',
     re.IGNORECASE
 )
 
@@ -568,7 +590,7 @@ def fetch_status_radar_feeds():
 
     return {'movements': movements, 'sightings': sightings[:35], 'trend': trend_data, 'generatedAt': now_kst.strftime("%Y-%m-%d")}
 
-# --- 2-C. 📖 3단계 본문 리더 ---
+# --- 2-C. 📖 V31 3단계 본문 리더 (네이버 엔터 인물명 보존 · 제목/캡션 파서 수리) ---
 def is_safe_public_url(url):
     try:
         p = urlparse(url)
@@ -588,31 +610,75 @@ def find_naver_api_url_by_title(title):
             return data['items'][0].get('originallink') or data['items'][0].get('link') or ""
     return ""
 
+UI_BUTTON_NOISE = (
+    '닫기', '더보기', '공유', '구독', '댓글', '원본', '요약', '번역', '글자',
+    '인쇄', '추천', '좋아요', '본문', '스크랩', '신고', '이전', '다음', '재생', '확대', '복사'
+)
+BAD_GENERIC_TITLES = ('NAVER 엔터', 'NAVER', '네이버 엔터', '네이버 뉴스', '뉴스')
+SKIP_LINE_PREFIXES = (
+    '▶', '※', '☞', 'ⓒ', '▲', '△', 'Copyright', '무단 전재', '저작권자',
+    '사진=', '[사진', 'OpenAI의 기술을 활용해', '전체 기사를 읽지 않아도 요약만으로'
+)
+
 def extract_clean_article_from_html(html_text):
     soup = BeautifulSoup(html_text, 'html.parser')
-    for tag in soup.select('script, style, iframe, noscript, svg, form, button, nav, footer, aside, .ad, .ads, .banner, .copyright, .related, .byline_s, .img_desc, em.img_desc, figcaption, .caption, .media_end_linked_more'):
+    # V31: button은 여기서 통째로 날리지 않음 (네이버 엔터 본문 속 인물명 보존!)
+    for tag in soup.select('script, style, iframe, noscript, svg, form, nav, footer, aside, .ad, .ads, .banner, .copyright, .related, .byline_s, .img_desc, em.img_desc, figcaption, .caption, .media_end_linked_more'):
         tag.decompose()
-    title_el = soup.select_one('#title_area, .media_end_head_headline, h1, h2.tit')
-    extracted_title = title_el.get_text(" ", strip=True) if title_el else ""
-    rep_el = soup.select_one('.media_end_head_journalist_name, .byline_s, .reporter, .journalist')
+
+    extracted_title = ""
+    for t_sel in [
+        '[class*="ArticleHead_article_title"]', '#title_area', '.media_end_head_headline',
+        'h2.end_tit', 'h2.tit', 'h1.article_title', 'h1'
+    ]:
+        t_el = soup.select_one(t_sel)
+        if t_el:
+            cand_t = t_el.get_text(" ", strip=True)
+            if cand_t and cand_t not in BAD_GENERIC_TITLES and len(cand_t) >= 6:
+                extracted_title = cand_t
+                break
+
+    rep_el = soup.select_one('.media_end_head_journalist_name, [class*="JournalistCard"], .byline_s, .reporter, .journalist')
     reporter = rep_el.get_text(" ", strip=True)[:30] if rep_el else ""
+
     body_node = None
-    for sel in ['#dic_area', '#articeBody', '#newsct_article', '.newsct_article', '#article-view-content-div', '.article_body', '.article-body', '.article_txt', '.article_view', '.view_txt', '.news_body', '#articleBody', '.story-news', '[itemprop="articleBody"]', 'article']:
+    for sel in [
+        '#dic_area', '#articeBody', '#newsct_article', '.newsct_article', '._article_content',
+        '[class*="ArticleContent_article_body"]', '#article-view-content-div', '.article_body',
+        '.article-body', '.article_txt', '.article_view', '.view_txt', '.news_body',
+        '#articleBody', '.story-news', '[itemprop="articleBody"]', 'article'
+    ]:
         cand = soup.select_one(sel)
         if cand and len(cand.get_text(" ", strip=True)) >= 120:
-            body_node = cand; break
+            body_node = cand
+            break
+
     paragraphs = []
     if body_node:
-        for br in body_node.find_all('br'): br.replace_with('\n')
+        # V31: 본문 안 인물명 <button>은 텍스트만 살리고, UI 버튼만 제거
+        for btn in body_node.find_all('button'):
+            bt = btn.get_text(" ", strip=True)
+            if bt and len(bt) <= 18 and not any(u in bt for u in UI_BUTTON_NOISE):
+                btn.unwrap()
+            else:
+                btn.decompose()
+        # 인라인 태그를 풀어 문장 중간에 줄바꿈이 쪼개지지 않게 병합
+        for inl in body_node.find_all(['span', 'a', 'strong', 'b', 'em', 'font', 'mark']):
+            inl.unwrap()
+        for br in body_node.find_all('br'):
+            br.replace_with('\n')
         for line in body_node.get_text('\n').split('\n'):
             cleaned = re.sub(r'\s+', ' ', line).strip()
-            if len(cleaned) >= 18 and not cleaned.startswith(('▶', '※', '☞', 'ⓒ', 'Copyright', '무단 전재', '저작권자')):
+            if len(cleaned) >= 18 and not cleaned.startswith(SKIP_LINE_PREFIXES):
                 paragraphs.append(cleaned)
     else:
+        for btn in soup.find_all('button'):
+            btn.decompose()
         for p in soup.find_all('p'):
             cleaned = re.sub(r'\s+', ' ', p.get_text(" ", strip=True)).strip()
-            if len(cleaned) >= 24 and not cleaned.startswith(('▶', '※', 'ⓒ', 'Copyright')):
+            if len(cleaned) >= 24 and not cleaned.startswith(SKIP_LINE_PREFIXES):
                 paragraphs.append(cleaned)
+
     full_text = "\n".join(paragraphs)
     if not reporter:
         m_rep = re.search(r'([가-힣]{2,4})\s*기자', full_text[-300:] if len(full_text) > 300 else full_text)
@@ -627,7 +693,7 @@ def fetch_via_jina_reader(target_url):
         paragraphs, reporter = [], ""
         for raw_line in body_part.splitlines():
             line = raw_line.strip()
-            if not line or line.startswith(('![', '[!', '---', '===', '*', '-', '|', 'http', 'URL Source:', 'Published Time:')): continue
+            if not line or line.startswith(('![', '[!', '---', '===', '*', '-', '|', 'http', 'URL Source:', 'Published Time:', '▲', '△')): continue
             line = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', line)
             line = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', line)
             line = re.sub(r'^#+\s*', '', line).strip()
@@ -645,7 +711,7 @@ def fetch_article_reader_json(target_url, fallback_title=""):
     if 'news.google.com' in target_url and fallback_title:
         nav_u = find_naver_api_url_by_title(fallback_title)
         if nav_u and is_safe_public_url(nav_u): tried_urls.append(('네이버 원문', nav_u))
-    tried_urls.append(('네이버 원문' if 'n.news.naver.com' in target_url else '언론사 직결', target_url))
+    tried_urls.append(('네이버 원문' if 'naver.com' in target_url else '언론사 직결', target_url))
     best_paragraphs, best_title, best_reporter, resolved_url, engine_used = [], fallback_title, "", target_url, ""
     for eng, u in tried_urls:
         try:
@@ -731,7 +797,7 @@ def get_stock_and_disclosures(ticker_code="475560"):
     stock_info['disclosures'] = disclosures
     return stock_info
 
-# --- 4. 📺 유튜브 12R 수집 엔진 (Mr. Story 롱폼+쇼츠 통합 & 실시간 댓글 밀도 API) ---
+# --- 4. 📺 유튜브 12R 수집 엔진 ---
 YOUTUBE_CHANNELS = [
     {"key": "OZN", "name": "김재환의 오재나", "group": "CRITIC", "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["오재나", "studio_OZN"], "search_query": "김재환의 오재나 백종원", "fallback": [{"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "500,000회", "is_short": False}]},
     {"key": "MRSTORY", "name": "Mr. Story (더본 실물리뷰)", "group": "CRITIC", "handle": "https://www.youtube.com/watch?v=VxPzx3w7q_0", "id": "", "sample_vid": "VxPzx3w7q_0", "mode": "ALL_LATEST", "max_videos": 10, "owner_keywords": ["Mr. Story"], "search_query": "Mr. Story 백종원 더본코리아", "fallback": [
@@ -1011,7 +1077,7 @@ def fetch_youtube_hot_search():
     except Exception: pass
     return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
 
-# --- 5. V30 HTML 조립 ---
+# --- 5. V31 HTML 조립 ---
 def generate_html_string():
     with ThreadPoolExecutor(max_workers=14) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
@@ -1072,7 +1138,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V30</title>
+    <title>THEBORN OSINT COMMAND · V31</title>
     <style>{css_code}</style>
 </head>
 <body>
@@ -1087,12 +1153,12 @@ def generate_html_string():
                 </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V30 · FULL INTEL</div>
+            <div class="brand-ver">OSINT PRO V31 · THEBORN NEWS</div>
         </div>
 
         <nav class="nav-menu">
             <button class="nav-btn active" data-view="overview" onclick="switchView('overview')"><span>🏛️ 통합 상황실</span><span class="nav-count">1</span></button>
-            <button class="nav-btn" data-view="news" onclick="switchView('news')"><span>📰 뉴스 인텔 데스크</span><span class="nav-count" id="navNewsCount">0</span></button>
+            <button class="nav-btn" data-view="news" onclick="switchView('news')"><span>📺 더본뉴스</span><span class="nav-count" id="navNewsCount">0</span></button>
             <button class="nav-btn" data-view="youtube" onclick="switchView('youtube')"><span>🥊 유튜브 12R 전장</span><span class="nav-count" id="navBattleScore">VS</span></button>
             <button class="nav-btn" data-view="dc" onclick="switchView('dc')"><span>🦅 골갤 · 천안문</span><span class="nav-count alert" id="navDelCount">0</span></button>
             <button class="nav-btn" data-view="finance" onclick="switchView('finance')"><span>📉 주가 · DART</span><span class="nav-count">5</span></button>
@@ -1119,7 +1185,7 @@ def generate_html_string():
         <header class="command-header">
             <div class="search-shell">
                 <span style="color:var(--muted);">🔍</span>
-                <input type="text" id="quickSearchInput" placeholder="뉴스 제목·리드문 + 골갤 + 발자취·목격 + 천안문 통합 즉시 검색..." oninput="applyQuickSearch(this.value)">
+                <input type="text" id="quickSearchInput" placeholder="더본뉴스 + 골갤 + 발자취·목격 + 천안문 통합 즉시 검색..." oninput="applyQuickSearch(this.value)">
                 <button id="clearSearchBtn" class="btn btn-red" style="display:none; padding:2px 7px; font-size:0.75em;" onclick="applyQuickSearch('')">✕</button>
                 <span class="kbd-hint">/</span>
             </div>
@@ -1185,12 +1251,13 @@ def generate_html_string():
                         <div class="kpi-sub"><span id="kpiRydSub">RYD 표본 긍정률 대결</span><span id="kpiRydViewsSub" style="color:var(--amber);"></span></div>
                     </div>
                     <div class="kpi-card k-red" style="cursor:pointer;" onclick="switchView('news')">
-                        <div class="kpi-top"><span>⚖️ 뉴스 여론 (리스크 · 쉴드 · 언플)</span><span id="kpiNewsTotal">0건</span></div>
+                        <div class="kpi-top"><span>📺 더본뉴스 논조 (리스크 · 쉴드 · 언플 · 중립)</span><span id="kpiNewsTotal">0건</span></div>
                         <div class="kpi-main" id="kpiRiskPct">0% : 0%</div>
                         <div class="mini-bar">
-                            <div id="kpiRiskBar" style="background:var(--red); width:40%; transition:0.3s;"></div>
-                            <div id="kpiShieldBar" style="background:var(--purple); width:20%; transition:0.3s;"></div>
-                            <div id="kpiPrBar" style="background:var(--amber); width:40%; transition:0.3s;"></div>
+                            <div id="kpiRiskBar" style="background:var(--red); width:25%; transition:0.3s;"></div>
+                            <div id="kpiShieldBar" style="background:var(--purple); width:10%; transition:0.3s;"></div>
+                            <div id="kpiPrBar" style="background:var(--amber); width:50%; transition:0.3s;"></div>
+                            <div id="kpiGenBar" style="background:var(--cyan); width:15%; transition:0.3s;"></div>
                         </div>
                     </div>
                     <div class="kpi-card k-amber" style="cursor:pointer;" onclick="switchView('dc')">
@@ -1201,12 +1268,12 @@ def generate_html_string():
                 </div>
                 <div class="grid-3">
                     <div class="panel">
-                        <div class="panel-head"><span class="panel-title">📰 최신 뉴스 (리드문 · 원문리더)</span><button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">인텔데스크 ↗</button></div>
+                        <div class="panel-head"><span class="panel-title">📺 더본뉴스 최신 피드 (확신도 · 리더)</span><button class="btn" style="padding:3px 8px; font-size:0.75em;" onclick="switchView('news')">더본뉴스 ↗</button></div>
                         <ul id="overviewNewsList" class="feed-list" style="max-height:560px;"></ul>
                     </div>
                     <div class="panel">
                         <div class="panel-head">
-                            <span class="panel-title">📺 유튜브 라이브 + RYD</span>
+                            <span class="panel-title">🎬 유튜브 라이브 + RYD</span>
                             <div class="tab-pills">
                                 <button class="tab-pill active" onclick="renderOverviewYt('CRITIC', this)">⚡비판</button>
                                 <button class="tab-pill" onclick="renderOverviewYt('OFFICIAL', this)">🛡️공식</button>
@@ -1222,12 +1289,12 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 2: 📰 V30 하이브리드 뉴스 인텔리전스 데스크 -->
+            <!-- VIEW 2: 📺 더본뉴스 (V31 · 4색 전체비율 + 분류 확신도%) -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
                     <div class="panel-head" style="margin-bottom:10px;">
                         <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
-                            <span class="panel-title">📰 V30 하이브리드 뉴스 데스크</span>
+                            <span class="panel-title">📺 더본뉴스 (V31 · 분류 확신도 판독)</span>
                             {api_badge_html}
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1239,15 +1306,16 @@ def generate_html_string():
                         </div>
                     </div>
                     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:0.8em; font-weight:700; margin-bottom:5px;">
-                        <span id="ratioRiskText" style="color:var(--red);">🚨 팩트·리스크 0%</span>
-                        <span id="ratioShieldText" style="color:var(--purple);">🎭 쉴드·물타기 0%</span>
-                        <span id="ratioPrText" style="color:var(--amber);">🎺 홍보·언플 0%</span>
-                        <span id="ratioGenText" style="color:var(--cyan);">📰 중립·단신 0건</span>
+                        <span id="ratioRiskText" style="color:var(--red);">🚨 팩트·리스크 0% (0건)</span>
+                        <span id="ratioShieldText" style="color:var(--purple);">🎭 쉴드·물타기 0% (0건)</span>
+                        <span id="ratioPrText" style="color:var(--amber);">🎺 홍보·언플 0% (0건)</span>
+                        <span id="ratioGenText" style="color:var(--cyan);">📰 중립·단신 0% (0건)</span>
                     </div>
                     <div class="mini-bar" style="height:8px; margin-bottom:12px;">
-                        <div id="newsRiskBar" style="background:var(--red); width:40%; transition:0.3s;"></div>
-                        <div id="newsShieldBar" style="background:var(--purple); width:20%; transition:0.3s;"></div>
-                        <div id="newsPrBar" style="background:var(--amber); width:40%; transition:0.3s;"></div>
+                        <div id="newsRiskBar" style="background:var(--red); width:25%; transition:0.3s;"></div>
+                        <div id="newsShieldBar" style="background:var(--purple); width:10%; transition:0.3s;"></div>
+                        <div id="newsPrBar" style="background:var(--amber); width:50%; transition:0.3s;"></div>
+                        <div id="newsGenBar" style="background:var(--cyan); width:15%; transition:0.3s;"></div>
                     </div>
                     <div class="news-filter-bar">
                         <div class="tab-pills" id="newsTopicTabs">
@@ -1264,6 +1332,7 @@ def generate_html_string():
                             <button class="tab-pill" data-stance="SHIELD" onclick="setNewsStance('SHIELD', this)">🎭 쉴드감시</button>
                             <button class="tab-pill" data-stance="PR" onclick="setNewsStance('PR', this)">🎺 언플</button>
                             <button class="tab-pill" data-stance="GEN" onclick="setNewsStance('GEN', this)">📰 중립</button>
+                            <button class="tab-pill" data-stance="LOWCONF" onclick="setNewsStance('LOWCONF', this)" title="확신도 75% 미만·혼재 기사만 모아 검증">⚠️ 혼재·저확신</button>
                         </div>
                     </div>
                     <div id="newsKwDrawer" class="drawer-panel" style="margin-top:12px; margin-bottom:0;">
@@ -1297,7 +1366,7 @@ def generate_html_string():
                 </div>
                 <div id="newsDeskBoard" class="news-desk-grid">
                     <div class="panel">
-                        <div class="panel-head"><span class="panel-title">📋 수집 기사 피드 (N:네이버API · B:빙 · G:구글)</span><span class="badge b-gen" id="deskCountBadge">0건</span></div>
+                        <div class="panel-head"><span class="panel-title">📋 더본뉴스 피드 (N:네이버API · B:빙 · G:구글)</span><span class="badge b-gen" id="deskCountBadge">0건</span></div>
                         <ul id="newsDeskList" class="feed-list" style="max-height:740px;"></ul>
                     </div>
                     <div class="panel reader-pane" id="newsReaderPane">
@@ -1307,7 +1376,7 @@ def generate_html_string():
                             <div style="font-size:0.82em; color:var(--muted); line-height:1.6;">
                                 왼쪽 기사에서 <b>[📖 본문 훑기]</b>를 누르면<br>
                                 <b>① 네이버 원문 ➔ ② 언론사 직결 ➔ ③ Jina 우회 프록시</b> 순으로<br>
-                                본문·기자명·논조 키워드 밀도를 자동 분석해 띄워줍니다.
+                                본문·기자명·논조 점수(확신도 근거)를 자동 분석해 띄워줍니다.
                             </div>
                         </div>
                         <div id="readerContentBox" style="display:none;"></div>
@@ -1471,7 +1540,7 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 6: ✈️ V30 글로벌 항공 레이더 & 미션 캘린더 (app.js 동적 구성) -->
+            <!-- VIEW 6: ✈️ 글로벌 항공 레이더 & 미션 캘린더 -->
             <section id="view-status" class="view-section"></section>
         </div>
     </div>
@@ -1524,4 +1593,4 @@ class handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
         f.write(generate_html_string())
-    print("✅ theborn_dashboard.html V30 생성 완료!")
+    print("✅ theborn_dashboard.html V31 생성 완료!")
