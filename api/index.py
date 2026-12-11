@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler
 
 # ==============================================================================
-# 🎯 [사용자 직접 관리 구역 1] 더본뉴스 논조 & 감시 라인 키워드 사전 (V31)
+# 🎯 [사용자 직접 관리 구역 1] 더본뉴스 논조 & 감시 라인 키워드 사전 (V32)
 # ==============================================================================
 NEWS_KEYWORDS = {
     "RISK": [
@@ -35,7 +35,8 @@ NEWS_KEYWORDS = {
         "오너 리스크 해소", "리스크 완화", "과도한 마녀사냥", "마녀사냥",
         "백종원 일냈다", "반등 열쇠", "적자 줄였다", "적자 축소", "손실 줄였다",
         "억까", "묻지마 비방", "묻지마 비난", "노력하는 모습", "박수 필요",
-        "피해는 점주", "2차 피해 우려", "황재용", "이지완", "김현정"
+        "피해는 점주", "2차 피해 우려", "황재용", "이지완", "김현정",
+        "무분별 비방", "정보왜곡", "2차 피해", "인신공격인가", "엄현식"
     ],
     "PR": [
         "샌드박스", "크리에이터", "파삭", "양념육", "CP그룹", "태국", "동남아", "원맨쇼",
@@ -47,7 +48,7 @@ NEWS_KEYWORDS = {
         "확대", "진출", "개최", "성료", "승부수", "성공", "뚫는다", "유통망", "블루오션",
         "완판", "일일 배달", "라이더 변신", "통영굴짬뽕", "연착륙", "미니언즈", "들썩",
         "인구소멸", "K-로컬", "ESG", "씨앗호떡", "계란빵", "마데핫리뷰", "노하우 폭발",
-        "서비스·노하우", "롤링파스타", "홈파티"
+        "서비스·노하우", "윙 투혼", "롤링파스타", "홈파티"
     ],
     "SPAM": [
         "카지노", "토토", "바카라", "첫충", "슬롯", "파워볼", "홀덤", "배팅"
@@ -142,17 +143,28 @@ DOMAIN_PRESS_MAP = {
     'gpkorea.com': '지피코리아', 'sisafocus.co.kr': '시사포커스', 'megaeconomy.co.kr': '메가경제',
     'mediawatch.kr': '미디어워치', 'tenasia.co.kr': '텐아시아', 'tenasia.hankyung.com': '텐아시아',
     'mediaus.co.kr': '미디어스', 'tvchosun.com': 'TV조선', 'ifm.kr': '경인방송',
-    # V31 추가 한글 매체명 매핑
-    'smartbizn.com': '스마트비즈', 'the-biz.kr': '더비즈', 'radiokorea.com': '라디오코리아',
+    # V31~V32 한글 매체명 매핑
+    'smartbizn.com': '스마트비즈', 'the-biz.kr': '더비즈', 'the-biz.co.kr': '더비즈',
+    'the-biz.com': '더비즈', 'thebiz.co.kr': '더비즈', 'radiokorea.com': '라디오코리아',
     'socialvalue.kr': '소셜밸류', 'newsspace.kr': '뉴스스페이스', 'mildeconomy.com': '마일드경제',
-    'realfood.co.kr': '리얼푸드', 'goodkyung.com': '굿모닝경제', 'newsen.com': '뉴스엔',
-    'isplus.com': '일간스포츠', 'ajunews.com': '아주경제'
+    'realfood.co.kr': '리얼푸드', 'realfoods.co.kr': '리얼푸드', 'goodkyung.com': '굿모닝경제',
+    'newsen.com': '뉴스엔', 'isplus.com': '일간스포츠', 'ajunews.com': '아주경제',
+    'ggilbo.com': '금강일보', 'pinpointnews.co.kr': '핀포인트뉴스'
 }
 
 NEWS_TITLE_WHITELIST = [
     '백종원', '더본', '빽다방', '소유진', '홍콩반점', '연돈', '새마을식당',
     '빽보이', '신공', '역전우동', '흑백요리사', '한신포차', '롤링파스타'
 ]
+
+def is_relevant_news_title(title):
+    t = str(title or '')
+    if not any(k in t for k in NEWS_TITLE_WHITELIST):
+        return False
+    # 타 출연자 단독 기사(예: 에드워드 리 추모) 혼입 차단
+    if '흑백요리사' in t and not any(k in t for k in ['백종원', '더본', '안성재', '심사위원', '흑백요리사3', '흑백3', '시즌3', '목란', '이연복']):
+        return False
+    return True
 
 def load_asset(filename):
     candidates = [
@@ -193,7 +205,6 @@ def normalize_press_name(press_raw):
     p = str(press_raw or '').strip()
     if not p:
         return '언론보도'
-    # 구글 RSS가 'news.sbs.co.kr', 'www.famtimes.co.kr'처럼 도메인 그대로 줄 때 한글화
     if '.' in p and ' ' not in p:
         return guess_press_from_url('https://' + p)
     return p
@@ -265,7 +276,7 @@ def get_dc_best_posts_with_page2():
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
     return p1, p2_meta, p2
 
-# --- 2. V31 하이브리드 더본뉴스 수집 (흑백3 네이버 리드문 병합 추가) ---
+# --- 2. V32 하이브리드 더본뉴스 수집 (무관 기사 차단 + 흑백3 리드문 병합) ---
 def naver_api_hub_get(endpoint, params):
     if not (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET):
         return None
@@ -293,6 +304,7 @@ def clean_press_suffix(title, press):
 def clean_snippet_text(raw_snip, title, press):
     s = strip_html_tags(raw_snip)
     if not s: return ""
+    s = re.sub(r'\s+[a-z0-9.-]+\.(co\.kr|kr|com|net|org)$', '', s, flags=re.IGNORECASE).strip()
     if press and s.endswith(press): s = s[:-len(press)].strip()
     norm_s = re.sub(r'[^가-힣a-zA-Z0-9]', '', s)[:24]
     norm_t = re.sub(r'[^가-힣a-zA-Z0-9]', '', title)[:24]
@@ -306,7 +318,7 @@ def fetch_naver_hub_news_query(q_str, display=25, sort='date'):
     for it in data['items']:
         title = strip_html_tags(it.get('title', ''))
         if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]): continue
-        if not any(k in title for k in NEWS_TITLE_WHITELIST): continue
+        if not is_relevant_news_title(title): continue
         orig_link = it.get('originallink') or it.get('link') or '#'
         naver_link = it.get('link') or orig_link
         press = guess_press_from_url(orig_link)
@@ -366,7 +378,6 @@ def get_latest_news():
         if has_naver_key:
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 더본코리아", 30, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아", 30, 'date')))
-            # V31 추가: 구글 단독 흑백3 기사에 네이버 리드문 미리보기를 자동 결합
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "흑백요리사3", 25, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "더본코리아 벌금", 20, 'date')))
             futs.append(('N', ex.submit(fetch_naver_hub_news_query, "백종원 고소", 20, 'date')))
@@ -384,7 +395,7 @@ def get_latest_news():
 
     dedup = {}
     for item in pooled:
-        if not any(k in item['pure_title'] for k in NEWS_TITLE_WHITELIST): continue
+        if not is_relevant_news_title(item['pure_title']): continue
         key = normalize_dedup_title(item['pure_title'])
         if not key: continue
         if key not in dedup: dedup[key] = item
@@ -590,7 +601,7 @@ def fetch_status_radar_feeds():
 
     return {'movements': movements, 'sightings': sightings[:35], 'trend': trend_data, 'generatedAt': now_kst.strftime("%Y-%m-%d")}
 
-# --- 2-C. 📖 V31 3단계 본문 리더 (네이버 엔터 인물명 보존 · 제목/캡션 파서 수리) ---
+# --- 2-C. 📖 V32 3단계 본문 리더 (네이버 엔터 인물명 보존 · 기자명/og:title 정제 · 발췌 반환) ---
 def is_safe_public_url(url):
     try:
         p = urlparse(url)
@@ -610,43 +621,83 @@ def find_naver_api_url_by_title(title):
             return data['items'][0].get('originallink') or data['items'][0].get('link') or ""
     return ""
 
-UI_BUTTON_NOISE = (
-    '닫기', '더보기', '공유', '구독', '댓글', '원본', '요약', '번역', '글자',
-    '인쇄', '추천', '좋아요', '본문', '스크랩', '신고', '이전', '다음', '재생', '확대', '복사'
-)
+UI_BUTTON_NOISE = {
+    '닫기', '더보기', '공유', '공유하기', '구독', '구독하기', '댓글', '댓글보기',
+    '원본', '요약', '번역', '글자', '인쇄', '추천', '좋아요', '본문', '스크랩',
+    '신고', '이전', '다음', '재생', '확대', '복사', '응원', '언론사 구독'
+}
 BAD_GENERIC_TITLES = ('NAVER 엔터', 'NAVER', '네이버 엔터', '네이버 뉴스', '뉴스')
 SKIP_LINE_PREFIXES = (
     '▶', '※', '☞', 'ⓒ', '▲', '△', 'Copyright', '무단 전재', '저작권자',
     '사진=', '[사진', 'OpenAI의 기술을 활용해', '전체 기사를 읽지 않아도 요약만으로'
 )
 
+def is_bad_extracted_title(t):
+    s = str(t or '').strip()
+    if len(s) < 6 or s in BAD_GENERIC_TITLES:
+        return True
+    if re.search(r'^\S+\s+\d{4}년\s*\d{1,2}월\s*\d{1,2}일', s):
+        return True
+    return False
+
+def clean_reporter_name(raw_text):
+    s = re.sub(r'\s+', ' ', str(raw_text or '')).strip()
+    s = re.split(r'(구독|응원|이메일|기자\s*페이지)', s)[0].strip()
+    m = re.search(r'([가-힣]{2,4})\s*(선임|수습|객원|인턴|전문)?\s*기자', s)
+    if m:
+        return m.group(0)
+    return s[:16] if len(s) <= 16 else ""
+
 def extract_clean_article_from_html(html_text):
     soup = BeautifulSoup(html_text, 'html.parser')
-    # V31: button은 여기서 통째로 날리지 않음 (네이버 엔터 본문 속 인물명 보존!)
-    for tag in soup.select('script, style, iframe, noscript, svg, form, nav, footer, aside, .ad, .ads, .banner, .copyright, .related, .byline_s, .img_desc, em.img_desc, figcaption, .caption, .media_end_linked_more'):
-        tag.decompose()
+    og_el = soup.select_one('meta[property="og:title"]')
+    og_title = strip_html_tags(og_el.get('content', '')) if og_el else ""
+    og_title = re.sub(r'\s*(?:-|::|\|)\s*(OSEN|네이버\s*엔터|네이버\s*뉴스|머니투데이|텐아시아|헤럴드뮤즈|마이데일리|MHN스포츠).*$', '', og_title).strip()
+
+    for tag in list(soup.select('script, style, iframe, noscript, svg, form, nav, footer, aside, .ad, .ads, .banner, .copyright, .related, .byline_s, .img_desc, em.img_desc, figcaption, .caption, .media_end_linked_more')):
+        if tag.parent is not None:
+            tag.decompose()
 
     extracted_title = ""
     for t_sel in [
         '[class*="ArticleHead_article_title"]', '#title_area', '.media_end_head_headline',
-        'h2.end_tit', 'h2.tit', 'h1.article_title', 'h1'
+        'h2.end_tit', 'h1.article_title', 'h1.view_tit'
     ]:
         t_el = soup.select_one(t_sel)
         if t_el:
             cand_t = t_el.get_text(" ", strip=True)
-            if cand_t and cand_t not in BAD_GENERIC_TITLES and len(cand_t) >= 6:
+            if not is_bad_extracted_title(cand_t):
                 extracted_title = cand_t
                 break
+    if not extracted_title and not is_bad_extracted_title(og_title):
+        extracted_title = og_title
+    if not extracted_title:
+        for t_sel in ['h2.tit', 'h1']:
+            t_el = soup.select_one(t_sel)
+            if t_el:
+                cand_t = t_el.get_text(" ", strip=True)
+                if not is_bad_extracted_title(cand_t):
+                    extracted_title = cand_t
+                    break
 
-    rep_el = soup.select_one('.media_end_head_journalist_name, [class*="JournalistCard"], .byline_s, .reporter, .journalist')
-    reporter = rep_el.get_text(" ", strip=True)[:30] if rep_el else ""
+    reporter = ""
+    for r_sel in [
+        '.media_end_head_journalist_name', '[class*="JournalistCard_name"]',
+        '[class*="journalist_name"]', '.reporter', '.journalist', '.byline_s'
+    ]:
+        r_el = soup.select_one(r_sel)
+        if r_el:
+            reporter = clean_reporter_name(r_el.get_text(" ", strip=True))
+            if reporter:
+                break
 
     body_node = None
     for sel in [
         '#dic_area', '#articeBody', '#newsct_article', '.newsct_article', '._article_content',
-        '[class*="ArticleContent_article_body"]', '#article-view-content-div', '.article_body',
-        '.article-body', '.article_txt', '.article_view', '.view_txt', '.news_body',
-        '#articleBody', '.story-news', '[itemprop="articleBody"]', 'article'
+        '[class*="ArticleContent_article_body"]', '[class*="article_body"]',
+        '#article-view-content-div', '.article_body', '.article-body', '.article_txt',
+        '.article_view', '.view_txt', '.news_body', '#articleBody', '.story-news',
+        '[itemprop="articleBody"]', 'article'
     ]:
         cand = soup.select_one(sel)
         if cand and len(cand.get_text(" ", strip=True)) >= 120:
@@ -655,25 +706,44 @@ def extract_clean_article_from_html(html_text):
 
     paragraphs = []
     if body_node:
-        # V31: 본문 안 인물명 <button>은 텍스트만 살리고, UI 버튼만 제거
-        for btn in body_node.find_all('button'):
-            bt = btn.get_text(" ", strip=True)
-            if bt and len(bt) <= 18 and not any(u in bt for u in UI_BUTTON_NOISE):
-                btn.unwrap()
+        # 숨김 텍스트/툴팁을 먼저 제거해야 인물명 <button>이 UI 노이즈로 오인 삭제되지 않음
+        for junk in list(body_node.select('.blind, [class*="blind"], [class*="tooltip"], [class*="Tooltip"], [class*="Layer"], [class*="Popup"], [aria-hidden="true"]')):
+            if junk.parent is not None:
+                junk.decompose()
+        for btn in list(body_node.find_all('button')):
+            if btn.parent is None:
+                continue
+            bt = re.sub(r'\s+', ' ', btn.get_text(" ", strip=True)).strip()
+            bt = re.sub(r'\s*(프로필|인물정보|더보기|바로가기)$', '', bt).strip()
+            is_ui = (
+                (not bt) or len(bt) > 24 or bt in UI_BUTTON_NOISE
+                or any(bt.startswith(u + ' ') for u in UI_BUTTON_NOISE)
+                or bool(re.match(r'^(구독|공유|추천|좋아요|댓글|응원)\s*\d*$', bt))
+            )
+            if not is_ui:
+                btn.replace_with(soup.new_string(bt))
             else:
                 btn.decompose()
-        # 인라인 태그를 풀어 문장 중간에 줄바꿈이 쪼개지지 않게 병합
-        for inl in body_node.find_all(['span', 'a', 'strong', 'b', 'em', 'font', 'mark']):
-            inl.unwrap()
-        for br in body_node.find_all('br'):
-            br.replace_with('\n')
-        for line in body_node.get_text('\n').split('\n'):
-            cleaned = re.sub(r'\s+', ' ', line).strip()
+        for inl in list(body_node.find_all(['span', 'a', 'strong', 'b', 'em', 'i', 'font', 'mark', 'u'])):
+            if inl.parent is not None:
+                inl.unwrap()
+        for br in list(body_node.find_all('br')):
+            if br.parent is not None:
+                br.replace_with('\n')
+        for blk in list(body_node.find_all(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'li', 'blockquote'])):
+            if blk.parent is not None:
+                blk.insert_before('\n')
+                blk.append('\n')
+        if hasattr(body_node, 'smooth'):
+            body_node.smooth()
+        for line in re.split(r'\n+', body_node.get_text('')):
+            cleaned = re.sub(r'[ \t\r\f\v]+', ' ', line).strip()
             if len(cleaned) >= 18 and not cleaned.startswith(SKIP_LINE_PREFIXES):
                 paragraphs.append(cleaned)
     else:
-        for btn in soup.find_all('button'):
-            btn.decompose()
+        for btn in list(soup.find_all('button')):
+            if btn.parent is not None:
+                btn.decompose()
         for p in soup.find_all('p'):
             cleaned = re.sub(r'\s+', ' ', p.get_text(" ", strip=True)).strip()
             if len(cleaned) >= 24 and not cleaned.startswith(SKIP_LINE_PREFIXES):
@@ -681,8 +751,7 @@ def extract_clean_article_from_html(html_text):
 
     full_text = "\n".join(paragraphs)
     if not reporter:
-        m_rep = re.search(r'([가-힣]{2,4})\s*기자', full_text[-300:] if len(full_text) > 300 else full_text)
-        if m_rep: reporter = m_rep.group(0)
+        reporter = clean_reporter_name(full_text[-300:] if len(full_text) > 300 else full_text)
     return extracted_title, reporter, paragraphs[:28]
 
 def fetch_via_jina_reader(target_url):
@@ -739,9 +808,17 @@ def fetch_article_reader_json(target_url, fallback_title=""):
     if not best_paragraphs:
         return {'ok': False, 'error': '언론사 차단 또는 동적 페이지입니다. [원문 직접 열기 ↗]로 확인해 주세요.', 'resolved_url': resolved_url}
     full_text = " ".join(best_paragraphs)
+    lead_parts = []
+    for p in best_paragraphs:
+        if len(p) >= 24:
+            lead_parts.append(p)
+        if len(" ".join(lead_parts)) >= 190:
+            break
+    lead_snippet = " ".join(lead_parts)[:220]
     return {
         'ok': True, 'title': best_title, 'reporter': best_reporter,
-        'resolved_url': resolved_url, 'engine': engine_used, 'paragraphs': best_paragraphs,
+        'resolved_url': resolved_url, 'engine': engine_used,
+        'lead_snippet': lead_snippet, 'paragraphs': best_paragraphs,
         'analysis': {
             'risk_hits': [k for k in NEWS_KEYWORDS["RISK"] if k in full_text][:8],
             'shield_hits': [k for k in NEWS_KEYWORDS["SHIELD"] if k in full_text or k in best_title or k in best_reporter][:6],
@@ -1077,7 +1154,7 @@ def fetch_youtube_hot_search():
     except Exception: pass
     return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
 
-# --- 5. V31 HTML 조립 ---
+# --- 5. V32 HTML 조립 ---
 def generate_html_string():
     with ThreadPoolExecutor(max_workers=14) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
@@ -1138,7 +1215,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V31</title>
+    <title>THEBORN OSINT COMMAND · V32</title>
     <style>{css_code}</style>
 </head>
 <body>
@@ -1153,7 +1230,7 @@ def generate_html_string():
                 </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V31 · THEBORN NEWS</div>
+            <div class="brand-ver">OSINT PRO V32 · BODY SCAN</div>
         </div>
 
         <nav class="nav-menu">
@@ -1289,12 +1366,12 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 2: 📺 더본뉴스 (V31 · 4색 전체비율 + 분류 확신도%) -->
+            <!-- VIEW 2: 📺 더본뉴스 (V32 · 순차 본문 검증 큐 + 문맥 가중치 확신도%) -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
                     <div class="panel-head" style="margin-bottom:10px;">
                         <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
-                            <span class="panel-title">📺 더본뉴스 (V31 · 분류 확신도 판독)</span>
+                            <span class="panel-title">📺 더본뉴스 (V32 · 순차 본문 분석)</span>
                             {api_badge_html}
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1316,6 +1393,35 @@ def generate_html_string():
                         <div id="newsShieldBar" style="background:var(--purple); width:10%; transition:0.3s;"></div>
                         <div id="newsPrBar" style="background:var(--amber); width:50%; transition:0.3s;"></div>
                         <div id="newsGenBar" style="background:var(--cyan); width:15%; transition:0.3s;"></div>
+                    </div>
+                    <div class="scan-queue-bar" id="bodyScanBar">
+                        <div class="scan-queue-top">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <button id="btnStartBodyScan" class="btn btn-cyan" style="padding:4px 11px; font-size:0.78em;" onclick="toggleBodyScanQueue()">🔬 본문 순차 분석 시작</button>
+                                <select id="scanModeSelect" class="scan-select" title="분석 대상 우선순위">
+                                    <option value="UNSCANNED">미분석 전체 (최신순)</option>
+                                    <option value="PRIORITY">혼재·미리보기없음 우선</option>
+                                    <option value="ALL_RESCAN">처음부터 전체 재분석</option>
+                                </select>
+                                <select id="scanDelaySelect" class="scan-select" title="기사 1건당 요청 딜레이">
+                                    <option value="1000">1.0초 간격</option>
+                                    <option value="1800" selected>1.8초 간격 (권장)</option>
+                                    <option value="3000">3.0초 간격 (저부하)</option>
+                                </select>
+                                <button class="btn" style="padding:3px 8px; font-size:0.73em;" onclick="clearBodyScanCache()">🗑️ 캐시 비우기</button>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:0.76em;">
+                                <label style="color:var(--green); cursor:pointer; display:flex; align-items:center; gap:4px; font-weight:700;" title="체크하면 본문 검증이 끝난 기사만 하나씩 피드와 4색 비율에 추가됩니다">
+                                    <input type="checkbox" id="chkVerifiedOnly" onchange="renderAllNewsViews()"> ✅ 본문완료만 표시·집계
+                                </label>
+                                <label style="color:var(--sub); cursor:pointer; display:flex; align-items:center; gap:4px;" title="단순 인스타·예능 받아쓰기 소유진 단신 숨기기">
+                                    <input type="checkbox" id="chkHideSoyujin" onchange="renderAllNewsViews()"> 🚫 소유진 단순연예 숨김
+                                </label>
+                                <span id="bodyScanCountBadge" class="badge b-gen">📄 본문 0/0</span>
+                            </div>
+                        </div>
+                        <div class="scan-progress-track"><div id="bodyScanProgressFill" class="scan-progress-fill" style="width:0%;"></div></div>
+                        <div id="bodyScanStatusText" class="scan-status-text">대기 중 · 버튼을 누르면 기사를 1건씩 딜레이를 두고 천천히 읽어 본문 논조·확신도·미리보기를 캐시에 누적합니다. (새로고침 유지)</div>
                     </div>
                     <div class="news-filter-bar">
                         <div class="tab-pills" id="newsTopicTabs">
@@ -1374,9 +1480,10 @@ def generate_html_string():
                             <div style="font-size:2.1em; margin-bottom:10px;">📖</div>
                             <div style="font-weight:700; color:#fff; margin-bottom:6px;">3단계 본문 돌파 리더 대기 중</div>
                             <div style="font-size:0.82em; color:var(--muted); line-height:1.6;">
-                                왼쪽 기사에서 <b>[📖 본문 훑기]</b>를 누르면<br>
+                                왼쪽 기사에서 <b>[📖 본문 훑기]</b>를 누르거나<br>
+                                상단 <b>[🔬 본문 순차 분석 시작]</b>을 실행하면<br>
                                 <b>① 네이버 원문 ➔ ② 언론사 직결 ➔ ③ Jina 우회 프록시</b> 순으로<br>
-                                본문·기자명·논조 점수(확신도 근거)를 자동 분석해 띄워줍니다.
+                                본문·기자명·문맥 가중 점수(확신도 근거)를 자동 분석합니다.
                             </div>
                         </div>
                         <div id="readerContentBox" style="display:none;"></div>
@@ -1593,4 +1700,4 @@ class handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
         f.write(generate_html_string())
-    print("✅ theborn_dashboard.html V31 생성 완료!")
+    print("✅ theborn_dashboard.html V32 생성 완료!")
