@@ -961,3 +961,47 @@ button { font-family: inherit; }
     background: #0a0e17; border: 1px solid #1d2638; border-radius: 6px;
     padding: 4px 7px; font-size: 0.74em; display: flex; justify-content: space-between;
 }
+
+/* ============================================================================= */
+/* 🔬 V32 순차 본문 검증 큐 바 & 본문/제목 확신도 배지 */
+/* ============================================================================= */
+.scan-queue-bar {
+    background: #0a0e17; border: 1px solid rgba(56, 189, 248, 0.32);
+    border-radius: 10px; padding: 10px 12px; margin-bottom: 12px;
+    display: flex; flex-direction: column; gap: 7px;
+}
+.scan-queue-top {
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 8px;
+}
+.scan-select {
+    background: #111827; color: #e2e8f0; border: 1px solid #263248;
+    border-radius: 6px; padding: 3px 7px; font-size: 0.75em; cursor: pointer;
+}
+.scan-progress-track {
+    width: 100%; height: 5px; background: #161f30; border-radius: 99px; overflow: hidden;
+}
+.scan-progress-fill {
+    height: 100%; background: linear-gradient(90deg, var(--cyan), var(--green));
+    transition: width 0.25s ease;
+}
+.scan-status-text {
+    font-size: 0.74em; color: var(--muted); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+}
+.scanning-active {
+    outline: 1.5px solid var(--cyan);
+    background: rgba(56, 189, 248, 0.08) !important;
+}
+.conf-title-est {
+    background: rgba(148, 163, 184, 0.1); color: #94a3b8;
+    border: 1px dotted rgba(148, 163, 184, 0.45);
+}
+.conf-fail {
+    background: rgba(255, 77, 109, 0.1); color: #fda4af;
+    border: 1px dotted rgba(255, 77, 109, 0.4);
+}
+.reader-dampen-note {
+    font-size: 0.72em; color: var(--cyan); margin-top: 5px;
+    padding: 4px 7px; background: rgba(56, 189, 248, 0.08); border-radius: 5px;
+}
