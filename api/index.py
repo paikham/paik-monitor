@@ -9,11 +9,11 @@ import feedparser
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from urllib.parse import quote, urlparse, parse_qs
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from http.server import BaseHTTPRequestHandler
 
 # ==============================================================================
-# 🎯 [사용자 직접 관리 구역 1] 더본뉴스 논조 & 감시 라인 키워드 사전 (V32)
+# 🎯 [사용자 직접 관리 구역 1] 더본뉴스 논조 & 감시 라인 키워드 사전 (V33)
 # ==============================================================================
 NEWS_KEYWORDS = {
     "RISK": [
@@ -68,7 +68,7 @@ RADAR_KEYWORDS = {
         "안성재", "혐의", "연돈", "오너", "빽다방", "홍콩반점", "연돈볼카츠", "새마을식당",
         "골목식당", "오너리스크", "소유진", "김재환", "오재나", "탐코", "상하이", "청두",
         "태국", "예산", "LA", "공정위", "대패삼겹살", "원조쌈밥집", "우지커피", "미스터파이크",
-        "인구소멸", "국민청원", "이연복", "목란", "롤링파스타"
+        "인구소멸", "국민청원", "이연복", "목란", "롤링파스타", "커클랜드", "구독자"
     ],
     "STOP": [
         "단독", "포토", "칼럼", "데스크칼럼", "인터뷰", "기획", "속보", "신고", "직원", "일반",
@@ -143,7 +143,6 @@ DOMAIN_PRESS_MAP = {
     'gpkorea.com': '지피코리아', 'sisafocus.co.kr': '시사포커스', 'megaeconomy.co.kr': '메가경제',
     'mediawatch.kr': '미디어워치', 'tenasia.co.kr': '텐아시아', 'tenasia.hankyung.com': '텐아시아',
     'mediaus.co.kr': '미디어스', 'tvchosun.com': 'TV조선', 'ifm.kr': '경인방송',
-    # V31~V32 한글 매체명 매핑
     'smartbizn.com': '스마트비즈', 'the-biz.kr': '더비즈', 'the-biz.co.kr': '더비즈',
     'the-biz.com': '더비즈', 'thebiz.co.kr': '더비즈', 'radiokorea.com': '라디오코리아',
     'socialvalue.kr': '소셜밸류', 'newsspace.kr': '뉴스스페이스', 'mildeconomy.com': '마일드경제',
@@ -161,7 +160,6 @@ def is_relevant_news_title(title):
     t = str(title or '')
     if not any(k in t for k in NEWS_TITLE_WHITELIST):
         return False
-    # 타 출연자 단독 기사(예: 에드워드 리 추모) 혼입 차단
     if '흑백요리사' in t and not any(k in t for k in ['백종원', '더본', '안성재', '심사위원', '흑백요리사3', '흑백3', '시즌3', '목란', '이연복']):
         return False
     return True
@@ -276,7 +274,7 @@ def get_dc_best_posts_with_page2():
     p2_meta = {'nos': [x['no'] for x in p2], 'titles': [x['title'] for x in p2]}
     return p1, p2_meta, p2
 
-# --- 2. V32 하이브리드 더본뉴스 수집 (무관 기사 차단 + 흑백3 리드문 병합) ---
+# --- 2. 하이브리드 더본뉴스 수집 ---
 def naver_api_hub_get(endpoint, params):
     if not (NAVER_CLIENT_ID and NAVER_CLIENT_SECRET):
         return None
@@ -303,22 +301,28 @@ def clean_press_suffix(title, press):
 
 def clean_snippet_text(raw_snip, title, press):
     s = strip_html_tags(raw_snip)
-    if not s: return ""
+    if not s:
+        return ""
     s = re.sub(r'\s+[a-z0-9.-]+\.(co\.kr|kr|com|net|org)$', '', s, flags=re.IGNORECASE).strip()
-    if press and s.endswith(press): s = s[:-len(press)].strip()
+    if press and s.endswith(press):
+        s = s[:-len(press)].strip()
     norm_s = re.sub(r'[^가-힣a-zA-Z0-9]', '', s)[:24]
     norm_t = re.sub(r'[^가-힣a-zA-Z0-9]', '', title)[:24]
-    if norm_s and norm_s == norm_t and len(s) <= len(title) + 18: return ""
+    if norm_s and norm_s == norm_t and len(s) <= len(title) + 18:
+        return ""
     return s[:220]
 
 def fetch_naver_hub_news_query(q_str, display=25, sort='date'):
     data = naver_api_hub_get("news", {"query": q_str, "display": display, "sort": sort})
-    if not data or not data.get('items'): return []
+    if not data or not data.get('items'):
+        return []
     items = []
     for it in data['items']:
         title = strip_html_tags(it.get('title', ''))
-        if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]): continue
-        if not is_relevant_news_title(title): continue
+        if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]):
+            continue
+        if not is_relevant_news_title(title):
+            continue
         orig_link = it.get('originallink') or it.get('link') or '#'
         naver_link = it.get('link') or orig_link
         press = guess_press_from_url(orig_link)
@@ -335,20 +339,23 @@ def fetch_bing_rss_query(q_str, mkt='ko-KR'):
         feed = feedparser.parse(res.content)
         for entry in feed.entries[:25]:
             title = re.sub(r'^영상(?=[가-힣\'\"\[])', '', strip_html_tags(getattr(entry, 'title', '')))
-            if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]): continue
+            if not title or any(sp in title for sp in NEWS_KEYWORDS["SPAM"]):
+                continue
             press = re.sub(r'\s+on\s+MSN$', '', strip_html_tags(getattr(entry, 'news_source', '')) or 'Bing뉴스', flags=re.IGNORECASE).strip()
             raw_link = getattr(entry, 'link', '#')
             real_url = raw_link
             try:
                 qs = parse_qs(urlparse(raw_link).query)
-                if qs.get('url'): real_url = qs['url'][0]
-            except Exception: pass
-            if press == 'Bing뉴스': press = guess_press_from_url(real_url)
-            else: press = normalize_press_name(press)
+                if qs.get('url'):
+                    real_url = qs['url'][0]
+            except Exception:
+                pass
+            press = guess_press_from_url(real_url) if press == 'Bing뉴스' else normalize_press_name(press)
             snippet = clean_snippet_text(getattr(entry, 'summary', ''), title, press)
             date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({'pure_title': title, 'title': title, 'press': press, 'link': real_url, 'read_url': real_url, 'orig_link': real_url, 'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['B']})
-    except Exception: pass
+    except Exception:
+        pass
     return items
 
 def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko', limit=32):
@@ -359,7 +366,8 @@ def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko', limit=32):
         feed = feedparser.parse(res.content)
         for entry in feed.entries[:limit]:
             full_t = strip_html_tags(getattr(entry, 'title', ''))
-            if not full_t or any(sp in full_t for sp in NEWS_KEYWORDS["SPAM"]): continue
+            if not full_t or any(sp in full_t for sp in NEWS_KEYWORDS["SPAM"]):
+                continue
             parts = full_t.rsplit(' - ', 1)
             raw_press = parts[1].strip() if len(parts) > 1 else '뉴스'
             press = normalize_press_name(raw_press)
@@ -367,7 +375,8 @@ def fetch_google_rss_query(rq, hl='ko', gl='KR', ceid='KR:ko', limit=32):
             snippet = clean_snippet_text(getattr(entry, 'summary', ''), pure_t, press)
             date_str, ts = parse_pubdate_to_kst(getattr(entry, 'published', ''))
             items.append({'pure_title': pure_t, 'title': pure_t, 'press': press, 'link': entry.link, 'read_url': entry.link, 'orig_link': entry.link, 'date': date_str, '_ts': ts, 'snippet': snippet, 'sources': ['G']})
-    except Exception: pass
+    except Exception:
+        pass
     return items
 
 def get_latest_news():
@@ -390,20 +399,26 @@ def get_latest_news():
         futs.append(('G', ex.submit(fetch_google_rss_query, "(백종원 OR 더본코리아) (벌금형 OR 과징금 OR 위반 OR 고소 OR 억까 OR 묻지마 OR 최훈민 OR OSEN OR 청원) when:14d")))
         for src_tag, f in futs:
             res_list = f.result()
-            if src_tag == 'N': naver_ok_count += len(res_list)
+            if src_tag == 'N':
+                naver_ok_count += len(res_list)
             pooled.extend(res_list)
 
     dedup = {}
     for item in pooled:
-        if not is_relevant_news_title(item['pure_title']): continue
+        if not is_relevant_news_title(item['pure_title']):
+            continue
         key = normalize_dedup_title(item['pure_title'])
-        if not key: continue
-        if key not in dedup: dedup[key] = item
+        if not key:
+            continue
+        if key not in dedup:
+            dedup[key] = item
         else:
             ex_item = dedup[key]
             for s in item['sources']:
-                if s not in ex_item['sources']: ex_item['sources'].append(s)
-            if len(item.get('snippet', '')) > len(ex_item.get('snippet', '')): ex_item['snippet'] = item['snippet']
+                if s not in ex_item['sources']:
+                    ex_item['sources'].append(s)
+            if len(item.get('snippet', '')) > len(ex_item.get('snippet', '')):
+                ex_item['snippet'] = item['snippet']
             if 'n.news.naver.com' in item.get('read_url', '') and 'n.news.naver.com' not in ex_item.get('read_url', ''):
                 ex_item['read_url'], ex_item['link'] = item['read_url'], item['link']
             elif 'news.google.com' in ex_item.get('read_url', '') and 'news.google.com' not in item.get('read_url', ''):
@@ -477,9 +492,11 @@ def fetch_naver_search_trend_90d():
 
 def classify_movement_item(item):
     title = item.get('pure_title', '') or item.get('title', '')
-    if MOVEMENT_NOISE_RE.search(title): return None, None, None
+    if MOVEMENT_NOISE_RE.search(title):
+        return None, None, None
     for region, ev_label, short_lbl, pattern in MOVEMENT_EVENT_RULES:
-        if re.search(pattern, title, re.IGNORECASE): return region, ev_label, short_lbl
+        if re.search(pattern, title, re.IGNORECASE):
+            return region, ev_label, short_lbl
     if re.search(r'(미국|LA|로스앤젤레스|뉴욕|하와이|시애틀).*(방문|포착|출국|식당|매장|팝업)', title):
         return 'US', '🇺🇸 미국 기타 행적', '🇺🇸 미국'
     if re.search(r'깜짝\s*근황|현장\s*방문|출국|입국|포착', title):
@@ -491,11 +508,14 @@ def cluster_movements_90d(raw_items):
     buckets = {}
     for it in raw_items:
         ts = int(it.get('_ts') or 0)
-        if ts <= 0: continue
+        if ts <= 0:
+            continue
         days_ago = max(0, int((now_ts - ts) // 86400))
-        if days_ago > 95: continue
+        if days_ago > 95:
+            continue
         region, ev_label, short_lbl = classify_movement_item(it)
-        if not region: continue
+        if not region:
+            continue
 
         b_key = f"{ev_label}::{days_ago // 6}"
         dt_kst = datetime.fromtimestamp(ts, tz=timezone(timedelta(hours=9)))
@@ -516,12 +536,15 @@ def cluster_movements_90d(raw_items):
             b = buckets[b_key]
             b['count'] += 1
             p_name = it.get('press', '')
-            if p_name and p_name not in b['press_list'] and len(b['press_list']) < 4: b['press_list'].append(p_name)
+            if p_name and p_name not in b['press_list'] and len(b['press_list']) < 4:
+                b['press_list'].append(p_name)
             for s in it.get('sources', []):
-                if s not in b['sources']: b['sources'].append(s)
+                if s not in b['sources']:
+                    b['sources'].append(s)
             if 'n.news.naver.com' in it.get('read_url', '') and 'n.news.naver.com' not in b['read_url']:
                 b['read_url'], b['link'] = it['read_url'], it['link']
-                if it.get('snippet'): b['snippet'] = it['snippet']
+                if it.get('snippet'):
+                    b['snippet'] = it['snippet']
             elif not b['snippet'] and it.get('snippet'):
                 b['snippet'] = it['snippet']
             if ts > b['_ts']:
@@ -535,7 +558,8 @@ def parse_yyyymmdd_days_ago(yyyymmdd):
         try:
             dt = datetime(int(s[:4]), int(s[4:6]), int(s[6:8]), tzinfo=timezone(timedelta(hours=9)))
             return max(0, (datetime.now(timezone(timedelta(hours=9))) - dt).days), f"{s[:4]}.{s[4:6]}.{s[6:8]}"
-        except Exception: pass
+        except Exception:
+            pass
     return None, s or '최신'
 
 def fetch_status_radar_feeds():
@@ -565,7 +589,8 @@ def fetch_status_radar_feeds():
 
         mv_pool = f_g_us.result() + f_g_asia.result() + f_g_cneu.result() + f_g_kr.result() + f_g_en.result()
         for fn in (f_n_mv1, f_n_mv2, f_n_mv3, f_n_mv4):
-            if fn: mv_pool.extend(fn.result())
+            if fn:
+                mv_pool.extend(fn.result())
 
         movements = cluster_movements_90d(mv_pool)
         sightings, seen_s = [], set()
@@ -573,21 +598,27 @@ def fetch_status_radar_feeds():
         def push_sighting(stype, title, desc, author, date_label, days_ago, link):
             t_clean = strip_html_tags(title)
             d_clean = strip_html_tags(desc)
-            if not t_clean or not any(w in t_clean for w in ['백종원', '더본', '한신포차', '빽보이', '빽다방', '둘루스', 'Paik']): return
+            if not t_clean or not any(w in t_clean for w in ['백종원', '더본', '한신포차', '빽보이', '빽다방', '둘루스', 'Paik']):
+                return
             combined = f"{t_clean} {d_clean}"
-            if any(sp in combined for sp in SIGHTING_SPAM_WORDS) or any(sp in combined for sp in NEWS_KEYWORDS["SPAM"]): return
-            if days_ago is not None and days_ago > 95: return
+            if any(sp in combined for sp in SIGHTING_SPAM_WORDS) or any(sp in combined for sp in NEWS_KEYWORDS["SPAM"]):
+                return
+            if days_ago is not None and days_ago > 95:
+                return
             k = normalize_dedup_title(t_clean)
-            if not k or k in seen_s: return
+            if not k or k in seen_s:
+                return
             seen_s.add(k)
             sightings.append({'type': stype, 'title': t_clean, 'snippet': d_clean[:150], 'author': strip_html_tags(author) or stype, 'date': date_label, 'days_ago': days_ago, 'link': link})
 
         for f_c in (f_cafe1, f_cafe2, f_cafe3):
-            if not f_c: continue
+            if not f_c:
+                continue
             for it in (f_c.result() or {}).get('items', []):
                 push_sighting('카페', it.get('title', ''), it.get('description', ''), it.get('cafename', '네이버 카페'), '카페글', None, it.get('link', '#'))
         for f_b in (f_blog1, f_blog2, f_blog3):
-            if not f_b: continue
+            if not f_b:
+                continue
             for it in (f_b.result() or {}).get('items', []):
                 d_ago, d_fmt = parse_yyyymmdd_days_ago(it.get('postdate', ''))
                 push_sighting('블로그', it.get('title', ''), it.get('description', ''), it.get('bloggername', '네이버 블로그'), d_fmt, d_ago, it.get('link', '#'))
@@ -601,23 +632,27 @@ def fetch_status_radar_feeds():
 
     return {'movements': movements, 'sightings': sightings[:35], 'trend': trend_data, 'generatedAt': now_kst.strftime("%Y-%m-%d")}
 
-# --- 2-C. 📖 V32 3단계 본문 리더 (네이버 엔터 인물명 보존 · 기자명/og:title 정제 · 발췌 반환) ---
+# --- 2-C. 📖 3단계 본문 리더 ---
 def is_safe_public_url(url):
     try:
         p = urlparse(url)
-        if p.scheme not in ('http', 'https') or not p.hostname: return False
+        if p.scheme not in ('http', 'https') or not p.hostname:
+            return False
         host = p.hostname.lower()
         return not (host in ('localhost', '127.0.0.1', '0.0.0.0') or host.startswith(('10.', '192.168.', '169.254.', '172.16.')))
-    except Exception: return False
+    except Exception:
+        return False
 
 def find_naver_api_url_by_title(title):
-    if not title: return ""
+    if not title:
+        return ""
     q = re.sub(r'\[[^\]]+\]', '', title).strip()[:36]
     if NAVER_CLIENT_ID and NAVER_CLIENT_SECRET:
         data = naver_api_hub_get("news", {"query": q, "display": 5, "sort": "sim"})
         if data and data.get('items'):
             for it in data['items']:
-                if 'n.news.naver.com' in it.get('link', ''): return it['link']
+                if 'n.news.naver.com' in it.get('link', ''):
+                    return it['link']
             return data['items'][0].get('originallink') or data['items'][0].get('link') or ""
     return ""
 
@@ -706,7 +741,6 @@ def extract_clean_article_from_html(html_text):
 
     paragraphs = []
     if body_node:
-        # 숨김 텍스트/툴팁을 먼저 제거해야 인물명 <button>이 UI 노이즈로 오인 삭제되지 않음
         for junk in list(body_node.select('.blind, [class*="blind"], [class*="tooltip"], [class*="Tooltip"], [class*="Layer"], [class*="Popup"], [aria-hidden="true"]')):
             if junk.parent is not None:
                 junk.decompose()
@@ -757,12 +791,14 @@ def extract_clean_article_from_html(html_text):
 def fetch_via_jina_reader(target_url):
     try:
         res = requests.get(f"https://r.jina.ai/{target_url}", headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'X-Return-Format': 'markdown'}, timeout=5.5)
-        if res.status_code != 200: return "", []
+        if res.status_code != 200:
+            return "", []
         body_part = res.text.split("Markdown Content:", 1)[-1] if "Markdown Content:" in res.text else res.text
         paragraphs, reporter = [], ""
         for raw_line in body_part.splitlines():
             line = raw_line.strip()
-            if not line or line.startswith(('![', '[!', '---', '===', '*', '-', '|', 'http', 'URL Source:', 'Published Time:', '▲', '△')): continue
+            if not line or line.startswith(('![', '[!', '---', '===', '*', '-', '|', 'http', 'URL Source:', 'Published Time:', '▲', '△')):
+                continue
             line = re.sub(r'!\[[^\]]*\]\([^)]+\)', '', line)
             line = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', line)
             line = re.sub(r'^#+\s*', '', line).strip()
@@ -770,27 +806,34 @@ def fetch_via_jina_reader(target_url):
                 paragraphs.append(line)
         full_t = " ".join(paragraphs)
         m_rep = re.search(r'([가-힣]{2,4})\s*기자', full_t[-350:] if len(full_t) > 350 else full_t)
-        if m_rep: reporter = m_rep.group(0)
+        if m_rep:
+            reporter = m_rep.group(0)
         return reporter, paragraphs[:24]
-    except Exception: return "", []
+    except Exception:
+        return "", []
 
 def fetch_article_reader_json(target_url, fallback_title=""):
-    if not is_safe_public_url(target_url): return {'ok': False, 'error': '허용되지 않는 URL 형식입니다.'}
+    if not is_safe_public_url(target_url):
+        return {'ok': False, 'error': '허용되지 않는 URL 형식입니다.'}
     tried_urls = []
     if 'news.google.com' in target_url and fallback_title:
         nav_u = find_naver_api_url_by_title(fallback_title)
-        if nav_u and is_safe_public_url(nav_u): tried_urls.append(('네이버 원문', nav_u))
+        if nav_u and is_safe_public_url(nav_u):
+            tried_urls.append(('네이버 원문', nav_u))
     tried_urls.append(('네이버 원문' if 'naver.com' in target_url else '언론사 직결', target_url))
     best_paragraphs, best_title, best_reporter, resolved_url, engine_used = [], fallback_title, "", target_url, ""
     for eng, u in tried_urls:
         try:
             res = requests.get(u, headers=COMMON_HEADERS, timeout=4.2, allow_redirects=True)
-            if res.status_code != 200: continue
+            if res.status_code != 200:
+                continue
             ext_title, rep, paras = extract_clean_article_from_html(decode_html(res))
             if len("".join(paras)) > len("".join(best_paragraphs)):
                 best_paragraphs, best_title, best_reporter, resolved_url, engine_used = paras, (ext_title or fallback_title), rep, res.url, eng
-            if len("".join(best_paragraphs)) >= 240: break
-        except Exception: pass
+            if len("".join(best_paragraphs)) >= 240:
+                break
+        except Exception:
+            pass
     if len("".join(best_paragraphs)) < 160 and fallback_title and 'n.news.naver.com' not in target_url:
         nav_u = find_naver_api_url_by_title(fallback_title)
         if nav_u and is_safe_public_url(nav_u) and nav_u != target_url:
@@ -800,7 +843,8 @@ def fetch_article_reader_json(target_url, fallback_title=""):
                     ext_title, rep, paras = extract_clean_article_from_html(decode_html(res))
                     if len("".join(paras)) > len("".join(best_paragraphs)):
                         best_paragraphs, best_title, best_reporter, resolved_url, engine_used = paras, (ext_title or fallback_title), rep, res.url, '네이버 API 원문'
-            except Exception: pass
+            except Exception:
+                pass
     if len("".join(best_paragraphs)) < 140:
         rep_j, paras_j = fetch_via_jina_reader(resolved_url if 'news.google.com' not in resolved_url else target_url)
         if len("".join(paras_j)) > len("".join(best_paragraphs)):
@@ -858,7 +902,8 @@ def get_stock_and_disclosures(ticker_code="475560"):
         stock_info['chart_c_day'] = f"https://ssl.pstatic.net/imgfinance/chart/item/candle/day/{ticker_code}.png?sidcode={cb}"
         stock_info['chart_c_week'] = f"https://ssl.pstatic.net/imgfinance/chart/item/candle/week/{ticker_code}.png?sidcode={cb}"
         stock_info['chart_c_month'] = f"https://ssl.pstatic.net/imgfinance/chart/item/candle/month/{ticker_code}.png?sidcode={cb}"
-    except Exception: pass
+    except Exception:
+        pass
 
     disclosures = []
     try:
@@ -866,297 +911,663 @@ def get_stock_and_disclosures(ticker_code="475560"):
         n_soup = BeautifulSoup(decode_html(n_res), 'html.parser')
         for r in n_soup.select('table.type5 tr'):
             a_el = r.select_one('td.title a')
-            if not a_el or not a_el.text.strip(): continue
+            if not a_el or not a_el.text.strip():
+                continue
             href, tds = a_el.get('href', ''), r.select('td')
             disclosures.append({'title': a_el.text.strip(), 'link': ("https://finance.naver.com" + href) if href.startswith('/') else href, 'info': tds[1].text.strip() if len(tds) > 1 else '공시', 'date': tds[2].text.strip() if len(tds) > 2 else ''})
-            if len(disclosures) >= 6: break
-    except Exception: pass
+            if len(disclosures) >= 6:
+                break
+    except Exception:
+        pass
     stock_info['disclosures'] = disclosures
     return stock_info
 
-# --- 4. 📺 유튜브 12R 수집 엔진 ---
+# --- 4. 📺 V33 유튜브 수집 엔진 (전 채널 구독자·UULF 롱폼백업·누락방지 vid병합·영문날짜·LIVE) ---
 YOUTUBE_CHANNELS = [
-    {"key": "OZN", "name": "김재환의 오재나", "group": "CRITIC", "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["오재나", "studio_OZN"], "search_query": "김재환의 오재나 백종원", "fallback": [{"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "500,000회", "is_short": False}]},
-    {"key": "MRSTORY", "name": "Mr. Story (더본 실물리뷰)", "group": "CRITIC", "handle": "https://www.youtube.com/watch?v=VxPzx3w7q_0", "id": "", "sample_vid": "VxPzx3w7q_0", "mode": "ALL_LATEST", "max_videos": 10, "owner_keywords": ["Mr. Story"], "search_query": "Mr. Story 백종원 더본코리아", "fallback": [
+    {"key": "OZN", "name": "김재환의 오재나", "group": "CRITIC", "handle": "https://www.youtube.com/@studio_OZN", "id": "", "sample_vid": "dpln5c2j7Q4", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["오재나", "studio_OZN"], "fallback": [{"vid": "dpln5c2j7Q4", "title": "백종원이 예산경찰서에 고소한 32개 댓글을 공개합니다", "date": "2026-12-04", "views": "500,000회", "is_short": False}]},
+    {"key": "MRSTORY", "name": "Mr. Story (더본 실물리뷰)", "group": "CRITIC", "handle": "https://www.youtube.com/watch?v=VxPzx3w7q_0", "id": "", "sample_vid": "VxPzx3w7q_0", "mode": "ALL_LATEST", "max_videos": 12, "owner_keywords": ["Mr. Story"], "fallback": [
         {"vid": "VxPzx3w7q_0", "title": "백종원의 더본코리아 신상 홍콩반점 고기짬뽕 밀키트 충격 후기 Part 1", "date": "2026-11-22", "views": "28,100회", "is_short": False},
-        {"vid": "sFWZrw0HAGA", "title": "아직도 나오는 CU편의점 백종원 도시락을 보며... (백종원의 스페셜 한판)", "date": "2026-11-16", "views": "51,784회", "is_short": False},
-        {"vid": "teRYTgzG9e4", "title": "백종원의 더본코리아 신제품 인생 목뼈 순살감자탕 솔직 후기", "date": "2026-11-01", "views": "66,689회", "is_short": False},
-        {"vid": "RGGvuK-AG2c", "title": "더본코리아 술자리 면접? 백종원을 방송에서 퇴출시켜야 한다.", "date": "2025-04-15", "views": "2,578회", "is_short": False}
+        {"vid": "sFWZrw0HAGA", "title": "아직도 나오는 CU편의점 백종원 도시락을 보며... (백종원의 스페셜 한판)", "date": "2026-11-16", "views": "51,784회", "is_short": False}
     ]},
-    {"key": "TAMKO", "name": "탐코 : 탐욕의 코리아", "group": "CRITIC", "handle": "https://www.youtube.com/@tamkorea", "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "LbNF4wQJ9sk", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["탐코", "탐욕의 코리아", "tamkorea"], "search_query": "탐코 탐욕의 코리아 백종원", "fallback": [{"vid": "LbNF4wQJ9sk", "title": "숫자가 가리키는 백종원의 종말", "date": "2026-11-03", "views": "19,201회", "is_short": False}]},
-    {"key": "SILLOK", "name": "조선연예실록", "group": "CRITIC", "handle": "https://www.youtube.com/@tvsillok", "id": "", "sample_vid": "k5djjpipVbE", "mode": "LONG_ONLY", "max_videos": 4, "owner_keywords": ["조선연예실록", "tvsillok"], "search_query": "조선연예실록 백종원", "fallback": [{"vid": "k5djjpipVbE", "title": "믿었던 빽다방마저 배신하려나?", "date": "2026-11-16", "views": "71,970회", "is_short": False}]},
-    {"key": "PAIK", "name": "백종원 본채널", "group": "OFFICIAL", "handle": "https://www.youtube.com/@paik_jongwon", "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "HYoWo_YLJgU", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["백종원", "PAIK JONG WON"], "search_query": "백종원 PAIK JONG WON", "fallback": [{"vid": "HYoWo_YLJgU", "title": "미국에서 피자를 팔아봤는데 일이 커졌습니다", "date": "2026-12-03", "views": "119,004회", "is_short": False}]},
-    {"key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M", "mode": "ALL_LATEST", "max_videos": 6, "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "search_query": "\"Mr. Paik\" Pizza Bulgogi", "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "923회", "is_short": True}]},
-    {"key": "TBK", "name": "TBK (글로벌소스)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@TBK_theborn", "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["TBK"], "search_query": "TBK 더본코리아 소스", "fallback": [{"vid": "joHpz7hNmEM", "title": "미국에서도 그 맛 그대로, K-부대찌개 초간단 레시피", "date": "2026-06-25", "views": "14,363회", "is_short": False}]},
-    {"key": "TASTY", "name": "더본 테이스티", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_tasty", "id": "", "sample_vid": "gazC1wTYt3k", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본 테이스티", "더본테이스티", "theborn_tasty"], "search_query": "\"더본 테이스티\"", "fallback": [{"vid": "gazC1wTYt3k", "title": "침샘 폭발 주의! 대구의 맛, 막창짬뽕 화보 영상 🎬", "date": "2026-10-20", "views": "111,825회", "is_short": False}]},
-    {"key": "NOW", "name": "더본 NOW", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_now", "id": "", "sample_vid": "nY3ibLP2xbo", "mode": "ALL_LATEST", "max_videos": 4, "owner_keywords": ["더본NOW", "더본 NOW", "theborn_now"], "search_query": "\"더본NOW\"", "fallback": [{"vid": "nY3ibLP2xbo", "title": "바비큐부터 아이스크림까지 무료?!🔥 창녕 산토끼밥상의 특별한 여름", "date": "2026-10-05", "views": "650회", "is_short": False}]}
+    {"key": "TAMKO", "name": "탐코 : 탐욕의 코리아", "group": "CRITIC", "handle": "https://www.youtube.com/@tamkorea", "id": "UC1rn5BnUdP1OGI6vnxh0IbQ", "sample_vid": "fGdYNdZJYq8", "mode": "LONG_ONLY", "max_videos": 8, "owner_keywords": ["탐코", "탐욕의 코리아", "tamkorea"], "fallback": [
+        {"vid": "fGdYNdZJYq8", "title": "저작권 신고로 백종원 비판 영상이 또 날라갔네요", "date": "2026-12-13", "views": "9,285회", "is_short": False},
+        {"vid": "LbNF4wQJ9sk", "title": "숫자가 가리키는 백종원의 종말", "date": "2026-11-03", "views": "19,201회", "is_short": False}
+    ]},
+    {"key": "SILLOK", "name": "조선연예실록", "group": "CRITIC", "handle": "https://www.youtube.com/@tvsillok", "id": "", "sample_vid": "k5djjpipVbE", "mode": "LONG_ONLY", "max_videos": 8, "owner_keywords": ["조선연예실록", "tvsillok"], "fallback": [{"vid": "k5djjpipVbE", "title": "믿었던 빽다방마저 배신하려나?", "date": "2026-11-16", "views": "71,970회", "is_short": False}]},
+    {"key": "PAIK", "name": "백종원 본채널", "group": "OFFICIAL", "handle": "https://www.youtube.com/@paik_jongwon", "id": "UCyn-K7rZLXjGl7VXGweIlcA", "sample_vid": "HYoWo_YLJgU", "mode": "LONG_ONLY", "max_videos": 12, "owner_keywords": ["백종원", "PAIK JONG WON"], "fallback": [{"vid": "HYoWo_YLJgU", "title": "미국에서 피자를 팔아봤는데 일이 커졌습니다", "date": "2026-12-03", "views": "119,004회", "is_short": False}]},
+    {"key": "MRPAIK", "name": "Mr. Paik (미국채널)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@mr.paik_us_official", "id": "", "sample_vid": "IMKlMFCdT5M", "mode": "ALL_LATEST", "max_videos": 16, "owner_keywords": ["Mr. Paik", "Mr.Paik_US_Official"], "fallback": [{"vid": "IMKlMFCdT5M", "title": "[Shorts] Chapaguri with Steak! Ultimate Korean Ramen", "date": "2026-11-18", "views": "1,400회", "is_short": True}]},
+    {"key": "TBK", "name": "TBK (글로벌소스)", "group": "OFFICIAL", "handle": "https://www.youtube.com/@TBK_theborn", "id": "UCbgdcVitzVvWdngVx3OYTmA", "sample_vid": "joHpz7hNmEM", "mode": "ALL_LATEST", "max_videos": 8, "owner_keywords": ["TBK"], "fallback": [{"vid": "joHpz7hNmEM", "title": "미국에서도 그 맛 그대로, K-부대찌개 초간단 레시피", "date": "2026-06-25", "views": "14,363회", "is_short": False}]},
+    {"key": "TASTY", "name": "더본 테이스티", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_tasty", "id": "", "sample_vid": "gazC1wTYt3k", "mode": "ALL_LATEST", "max_videos": 8, "owner_keywords": ["더본 테이스티", "더본테이스티", "theborn_tasty"], "fallback": [{"vid": "gazC1wTYt3k", "title": "침샘 폭발 주의! 대구의 맛, 막창짬뽕 화보 영상 🎬", "date": "2026-10-20", "views": "111,825회", "is_short": False}]},
+    {"key": "NOW", "name": "더본 NOW", "group": "OFFICIAL", "handle": "https://www.youtube.com/@theborn_now", "id": "", "sample_vid": "nY3ibLP2xbo", "mode": "ALL_LATEST", "max_videos": 8, "owner_keywords": ["더본NOW", "더본 NOW", "theborn_now"], "fallback": [{"vid": "nY3ibLP2xbo", "title": "바비큐부터 아이스크림까지 무료?!🔥 창녕 산토끼밥상의 특별한 여름", "date": "2026-10-05", "views": "650회", "is_short": False}]}
 ]
 
 INNERTUBE_CONTEXT = {"client": {"hl": "ko", "gl": "KR", "clientName": "WEB", "clientVersion": "2.20251020.01.00"}}
 
+def format_subs_ko(num):
+    n = int(num or 0)
+    if n <= 0:
+        return ''
+    if n >= 100000000:
+        return f"{n / 100000000:.2f}".rstrip('0').rstrip('.') + '억명'
+    if n >= 10000:
+        return f"{n / 10000:.2f}".rstrip('0').rstrip('.') + '만명'
+    if n >= 1000:
+        return f"{n / 1000:.2f}".rstrip('0').rstrip('.') + '천명'
+    return f"{n:,}명"
+
 def format_view_text(v_str):
-    v_str = str(v_str).replace('조회수', '').strip()
-    if not v_str: return '집계중'
-    if v_str.isdigit(): return f"{int(v_str):,}회"
-    return v_str if v_str.endswith(('회', '중')) else v_str + '회'
+    raw = str(v_str or '').strip()
+    if not raw or raw == '집계중':
+        return '집계중'
+    if '시청 중' in raw or 'watching' in raw.lower():
+        cnt = parse_view_count_int(raw)
+        return f"{cnt:,}명 시청중" if cnt > 0 else '실시간 방송중'
+    s = re.sub(r'(조회수|views?)', '', raw, flags=re.IGNORECASE).strip()
+    if not s:
+        return '집계중'
+    if re.search(r'[KMB]$', s, re.IGNORECASE):
+        cnt = parse_view_count_int(s)
+        return format_subs_ko(cnt).replace('명', '회') if cnt > 0 else s
+    if s.isdigit():
+        return f"{int(s):,}회"
+    return s if s.endswith(('회', '중')) else s + '회'
 
 def parse_view_count_int(v_str):
-    if isinstance(v_str, (int, float)): return int(v_str)
-    s = str(v_str or '').replace('조회수', '').replace('회', '').replace(',', '').strip()
-    m = re.match(r'^([\d.]+)\s*(억|만|천|K|M|k|m)?', s)
+    if isinstance(v_str, (int, float)):
+        return int(v_str)
+    s = str(v_str or '')
+    s = re.sub(r'(조회수|구독자|동영상|회|명|개|views?|subscribers?|videos?|watching|now|,)', '', s, flags=re.IGNORECASE).strip()
+    m = re.search(r'(\d+(?:\.\d+)?)\s*(억|만|천|B|M|K)?', s, flags=re.IGNORECASE)
     if not m:
         digits = re.sub(r'\D+', '', s)
         return int(digits) if digits else 0
-    mult = {'억': 100000000, '만': 10000, '천': 1000, 'K': 1000, 'k': 1000, 'M': 1000000, 'm': 1000000}.get(m.group(2), 1)
-    return int(float(m.group(1)) * mult)
+    unit = (m.group(2) or '').upper()
+    mult = {'억': 100000000, '만': 10000, '천': 1000, 'K': 1000, 'M': 1000000, 'B': 1000000000}.get(unit, 1)
+    try:
+        return int(round(float(m.group(1)) * mult))
+    except Exception:
+        return 0
+
+def duration_to_seconds(dur_str):
+    parts = [p for p in str(dur_str or '').strip().split(':') if p.isdigit()]
+    if not parts:
+        return 0
+    sec = 0
+    for p in parts:
+        sec = sec * 60 + int(p)
+    return sec
 
 def format_minutes_to_ko_date(diff_min):
-    if diff_min < 60: return f"{max(1, diff_min)}분 전"
+    if diff_min <= 0:
+        return "🔴 LIVE"
+    if diff_min < 60:
+        return f"{max(1, diff_min)}분 전"
     h = diff_min // 60
-    if h < 24: return f"{h}시간 전"
+    if h < 24:
+        return f"{h}시간 전"
     d = h // 24
-    if d < 7: return f"{d}일 전"
-    if d < 30: return f"{d // 7}주 전"
-    if d < 365: return f"{d // 30}개월 전"
+    if d < 7:
+        return f"{d}일 전"
+    if d < 30:
+        return f"{d // 7}주 전"
+    if d < 365:
+        return f"{d // 30}개월 전"
     return f"{d // 365}년 전"
 
 def parse_ko_age_to_minutes(date_str):
-    if not date_str: return 999999
+    if not date_str:
+        return 999999
     s = str(date_str).strip()
-    if s in ('방금', '오늘', '최신'): return 5
+    if s.startswith('🔴') or '실시간' in s or s.upper() == 'LIVE':
+        return 0
+    if s.lower() in ('방금', '방금 전', '오늘', '최신', 'just now', 'today'):
+        return 5
     m = re.search(r'(\d+)\s*(초|분|시간|일|주|개월|달|년)', s)
     if m:
-        return int(int(m.group(1)) * {'초': 0.02, '분': 1, '시간': 60, '일': 1440, '주': 10080, '개월': 43200, '달': 43200, '년': 525600}.get(m.group(2), 1440))
+        mult = {'초': 0.02, '분': 1, '시간': 60, '일': 1440, '주': 10080, '개월': 43200, '달': 43200, '년': 525600}.get(m.group(2), 1440)
+        return max(1, int(int(m.group(1)) * mult))
+    m_en = re.search(r'(\d+)\s*(second|sec|minute|min|hour|hr|day|week|wk|month|mo|year|yr)s?\s*ago', s, re.IGNORECASE)
+    if m_en:
+        u = m_en.group(2).lower()
+        if u.startswith('sec'):
+            mult = 0.02
+        elif u.startswith('min'):
+            mult = 1
+        elif u.startswith(('hour', 'hr')):
+            mult = 60
+        elif u.startswith('day'):
+            mult = 1440
+        elif u.startswith(('week', 'wk')):
+            mult = 10080
+        elif u.startswith('mo'):
+            mult = 43200
+        else:
+            mult = 525600
+        return max(1, int(int(m_en.group(1)) * mult))
     m_iso = re.match(r'(\d{4})-(\d{2})-(\d{2})', s)
     if m_iso:
         try:
             dt = datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)), tzinfo=timezone(timedelta(hours=9)))
             return max(1, int((datetime.now(timezone(timedelta(hours=9))) - dt).total_seconds() // 60))
-        except Exception: pass
+        except Exception:
+            pass
     return 999999
 
-def deduplicate_and_sort_videos(videos, max_count=4, reject_older_than_months=18):
+def extract_channel_header_stats(browse_json):
+    subs_text, subs_num, video_count_text = '', 0, ''
+    header = browse_json.get('header') if isinstance(browse_json, dict) else None
+    if not header:
+        return subs_text, subs_num, video_count_text
+
+    texts = []
+    def walk_txt(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get('simpleText'), str):
+                texts.append(obj['simpleText'])
+            if isinstance(obj.get('content'), str):
+                texts.append(obj['content'])
+            if isinstance(obj.get('runs'), list):
+                joined = "".join(r.get('text', '') for r in obj['runs'] if isinstance(r, dict))
+                if joined:
+                    texts.append(joined)
+            for v in obj.values():
+                if isinstance(v, (dict, list)):
+                    walk_txt(v)
+        elif isinstance(obj, list):
+            for it in obj:
+                if isinstance(it, (dict, list)):
+                    walk_txt(it)
+
+    walk_txt(header)
+    for t in texts:
+        s = re.sub(r'\s+', ' ', t).strip()
+        if not s or len(s) > 48:
+            continue
+        if not subs_num:
+            mk = re.search(r'구독자\s*([\d,]+(?:\.\d+)?\s*[억만천]?명?)', s)
+            me = re.search(r'([\d,]+(?:\.\d+)?\s*[KMBkmb]?)\s*subscribers?', s, re.IGNORECASE)
+            if mk:
+                raw_s = mk.group(1).strip()
+                subs_num = parse_view_count_int(raw_s)
+                subs_text = raw_s if raw_s.endswith('명') else (format_subs_ko(subs_num) or raw_s)
+            elif me:
+                subs_num = parse_view_count_int(me.group(1))
+                subs_text = format_subs_ko(subs_num) or me.group(1)
+        if not video_count_text:
+            vk = re.search(r'동영상\s*([\d,]+(?:\.\d+)?\s*[억만천]?개)', s)
+            ve = re.search(r'([\d,]+(?:\.\d+)?\s*[KMBkmb]?)\s*videos?', s, re.IGNORECASE)
+            if vk:
+                video_count_text = vk.group(1).strip()
+            elif ve:
+                vc_n = parse_view_count_int(ve.group(1))
+                video_count_text = f"{vc_n:,}개" if vc_n > 0 else ve.group(1)
+    return subs_text, subs_num, video_count_text
+
+def fetch_channel_subs_html_fallback(cid):
+    try:
+        res = requests.get(f"https://www.youtube.com/channel/{cid}", headers=COMMON_HEADERS, timeout=2.8)
+        if res.status_code != 200:
+            return '', 0, ''
+        txt = res.text
+        subs_text, subs_num, video_count_text = '', 0, ''
+        mk = re.search(r'구독자\s*([\d,]+(?:\.\d+)?\s*[억만천]?명)', txt)
+        me = re.search(r'"([\d,]+(?:\.\d+)?\s*[KMBkmb]?)\s*subscribers?"', txt, re.IGNORECASE)
+        if mk:
+            subs_text = mk.group(1).strip()
+            subs_num = parse_view_count_int(subs_text)
+        elif me:
+            subs_num = parse_view_count_int(me.group(1))
+            subs_text = format_subs_ko(subs_num)
+        vk = re.search(r'동영상\s*([\d,]+(?:\.\d+)?\s*[억만천]?개)', txt)
+        if vk:
+            video_count_text = vk.group(1).strip()
+        return subs_text, subs_num, video_count_text
+    except Exception:
+        return '', 0, ''
+
+# V33: vid 기준 병합(시리즈 앞제목 오삭제 차단) + 롱폼 최소 보존 + 저빈도 채널 보호
+def deduplicate_and_sort_videos(videos, max_count=8, reject_older_than_months=36, min_long_keep=0):
+    by_vid = {}
+    for raw in videos:
+        v = dict(raw)
+        vid = (v.get('vid') or v.get('link', '').split('v=')[-1].split('&')[0].split('/')[-1]).strip()
+        title_clean = re.sub(r'^(\[Shorts\]|\[본영상\])\s*', '', str(v.get('title', '')), flags=re.IGNORECASE).strip()
+        if not vid or len(vid) < 8 or not title_clean:
+            continue
+        is_live_now = bool(v.get('is_live_now'))
+        age_min = 0 if is_live_now else int(v.get('_age_min') if v.get('_age_min') is not None else parse_ko_age_to_minutes(v.get('date', '')))
+        views_num = int(v.get('views_num') or parse_view_count_int(v.get('views', '')))
+        dur = str(v.get('duration', '') or '').strip()
+        force_long = bool(v.get('_force_long')) or (duration_to_seconds(dur) > 185)
+        is_short = False if (force_long or is_live_now) else bool(v.get('is_short'))
+        date_str = '🔴 LIVE' if is_live_now else (str(v.get('date', '') or '').strip() or (format_minutes_to_ko_date(age_min) if age_min < 999999 else '최신'))
+        if not is_live_now and re.search(r'\bago\b', date_str, re.IGNORECASE) and age_min < 999999:
+            date_str = format_minutes_to_ko_date(age_min)
+
+        cand = {
+            'vid': vid,
+            '_raw_title': title_clean,
+            'link': f"https://www.youtube.com/watch?v={vid}",
+            'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+            'date': date_str,
+            'views': format_view_text(v.get('views', '') or views_num),
+            'views_num': views_num,
+            'duration': dur,
+            'is_short': is_short,
+            'is_live_now': is_live_now,
+            '_force_long': force_long,
+            '_exact_ts': bool(v.get('_exact_ts')),
+            '_age_min': age_min
+        }
+
+        if vid not in by_vid:
+            by_vid[vid] = cand
+        else:
+            ex = by_vid[vid]
+            if len(cand['_raw_title']) > len(ex['_raw_title']):
+                ex['_raw_title'] = cand['_raw_title']
+            if cand['views_num'] > ex['views_num'] or (ex['views'] == '집계중' and cand['views'] != '집계중'):
+                ex['views_num'] = max(ex['views_num'], cand['views_num'])
+                ex['views'] = cand['views']
+            if cand['duration'] and not ex['duration']:
+                ex['duration'] = cand['duration']
+            if cand['is_live_now']:
+                ex['is_live_now'] = True
+                ex['is_short'] = False
+                ex['date'] = '🔴 LIVE'
+                ex['_age_min'] = 0
+                if '시청중' in cand['views']:
+                    ex['views'] = cand['views']
+            else:
+                if cand['_exact_ts'] and not ex['_exact_ts'] and cand['_age_min'] < 999999:
+                    ex['_exact_ts'] = True
+                    ex['_age_min'] = cand['_age_min']
+                    ex['date'] = cand['date']
+                elif ex['_exact_ts'] == cand['_exact_ts'] and cand['_age_min'] < ex['_age_min']:
+                    ex['_age_min'] = cand['_age_min']
+                    ex['date'] = cand['date']
+                if cand['_force_long'] or ex['_force_long']:
+                    ex['_force_long'] = True
+                    ex['is_short'] = False
+                elif cand['is_short']:
+                    ex['is_short'] = True
+
+    merged = []
+    for v in by_vid.values():
+        rt = v.pop('_raw_title')
+        v.pop('_force_long', None)
+        v.pop('_exact_ts', None)
+        v['title'] = f"[Shorts] {rt}" if v['is_short'] else rt
+        merged.append(v)
+
+    merged.sort(key=lambda x: (0 if x.get('is_live_now') else 1, x['_age_min']))
     max_age_min = reject_older_than_months * 43200
-    unique_vids, seen_vids, seen_titles = [], set(), set()
-    for v in videos:
-        v.setdefault('_age_min', parse_ko_age_to_minutes(v.get('date', '')))
-        v.setdefault('views_num', parse_view_count_int(v.get('views', '')))
-    for v in sorted(videos, key=lambda x: x['_age_min']):
-        vid = v.get('vid') or v.get('link', '').split('v=')[-1].split('/')[-1]
-        norm_t = re.sub(r'[^가-힣a-zA-Z0-9]', '', re.sub(r'^(\[Shorts\]|\[본영상\])\s*', '', v.get('title', ''), flags=re.IGNORECASE)).lower()[:24]
-        if not vid or not norm_t or vid in seen_vids or norm_t in seen_titles or v['_age_min'] > max_age_min: continue
-        seen_vids.add(vid); seen_titles.add(norm_t); unique_vids.append(v)
-    return unique_vids[:max_count]
+    fresh = [v for v in merged if v['_age_min'] <= max_age_min or v['_age_min'] == 999999]
+    base = fresh if len(fresh) >= min(4, len(merged)) else merged
+
+    if min_long_keep > 0 and len(base) > max_count:
+        picked = list(base[:max_count])
+        picked_ids = {v['vid'] for v in picked}
+        long_in_picked = sum(1 for v in picked if not v.get('is_short'))
+        extra_longs = [v for v in base[max_count:] if not v.get('is_short') and v['vid'] not in picked_ids]
+        need = max(0, min_long_keep - long_in_picked)
+        for lg in extra_longs[:need]:
+            for ri in range(len(picked) - 1, -1, -1):
+                if picked[ri].get('is_short'):
+                    picked[ri] = lg
+                    break
+        picked.sort(key=lambda x: (0 if x.get('is_live_now') else 1, x['_age_min']))
+        return picked[:max_count]
+
+    return base[:max_count]
 
 def resolve_exact_channel_id(ch):
-    if ch.get('id') and ch['id'].startswith('UC'): return ch['id']
+    if ch.get('id') and ch['id'].startswith('UC'):
+        return ch['id']
     if '/@' in ch.get('handle', '') or '/channel/' in ch.get('handle', ''):
         try:
-            res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": ch['handle']}, headers=COMMON_HEADERS, timeout=2.8)
+            res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": ch['handle']}, headers=COMMON_HEADERS, timeout=3.5)
             if res.status_code == 200:
                 cid = res.json().get('endpoint', {}).get('browseEndpoint', {}).get('browseId', '')
-                if cid.startswith('UC'): ch['id'] = cid; return cid
-        except Exception: pass
+                if cid.startswith('UC'):
+                    ch['id'] = cid
+                    return cid
+        except Exception:
+            pass
     sv = ch.get('sample_vid', '')
     if sv:
         try:
-            oe = requests.get(f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={sv}&format=json", headers=COMMON_HEADERS, timeout=2.5)
+            oe = requests.get(f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={sv}&format=json", headers=COMMON_HEADERS, timeout=3.0)
             if oe.status_code == 200:
                 au = oe.json().get('author_url', '')
                 if au:
                     ch['handle'] = au
-                    res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": au}, headers=COMMON_HEADERS, timeout=2.5)
+                    res = requests.post("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "url": au}, headers=COMMON_HEADERS, timeout=3.0)
                     if res.status_code == 200:
                         cid = res.json().get('endpoint', {}).get('browseEndpoint', {}).get('browseId', '')
-                        if cid.startswith('UC'): ch['id'] = cid; return cid
-        except Exception: pass
+                        if cid.startswith('UC'):
+                            ch['id'] = cid
+                            return cid
+        except Exception:
+            pass
         try:
-            pr = requests.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "videoId": sv}, headers=COMMON_HEADERS, timeout=2.5)
+            pr = requests.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "videoId": sv}, headers=COMMON_HEADERS, timeout=3.0)
             if pr.status_code == 200:
                 cid = pr.json().get('videoDetails', {}).get('channelId', '')
                 if cid.startswith('UC'):
                     ch['id'] = cid
-                    if 'watch?v=' in ch.get('handle', ''): ch['handle'] = f"https://www.youtube.com/channel/{cid}"
+                    if 'watch?v=' in ch.get('handle', ''):
+                        ch['handle'] = f"https://www.youtube.com/channel/{cid}"
                     return cid
-        except Exception: pass
+        except Exception:
+            pass
     return ""
 
-def fetch_channel_rss_videos(cid):
-    if not cid or not cid.startswith('UC'): return []
+def fetch_channel_rss_videos(cid, playlist_id=None, force_long=False):
+    if not playlist_id and (not cid or not cid.startswith('UC')):
+        return []
+    feed_url = f"https://www.youtube.com/feeds/videos.xml?playlist_id={playlist_id}" if playlist_id else f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"
     out = []
     try:
-        res = requests.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", headers=COMMON_HEADERS, timeout=3.2)
-        if res.status_code != 200: return []
+        res = requests.get(feed_url, headers=COMMON_HEADERS, timeout=3.4)
+        if res.status_code != 200:
+            return []
         feed = feedparser.parse(res.content)
         now_utc = datetime.now(timezone.utc)
         for entry in feed.entries[:15]:
-            vid, title = getattr(entry, 'yt_videoid', ''), getattr(entry, 'title', '').strip()
-            if not vid or not title: continue
+            vid = getattr(entry, 'yt_videoid', '').strip()
+            title = getattr(entry, 'title', '').strip()
+            if not vid or not title:
+                continue
             link = getattr(entry, 'link', f"https://www.youtube.com/watch?v={vid}")
-            is_short, age_min, date_str = ('/shorts/' in link), 60, "최신"
+            is_short = False if force_long else ('/shorts/' in link)
+            age_min, date_str, exact_ts = 60, "최신", False
             if getattr(entry, 'published', ''):
                 try:
                     dt = datetime.fromisoformat(entry.published.replace('Z', '+00:00'))
                     age_min = max(1, int((now_utc - dt).total_seconds() // 60))
                     date_str = format_minutes_to_ko_date(age_min)
-                except Exception: pass
+                    exact_ts = True
+                except Exception:
+                    pass
             ms = getattr(entry, 'media_statistics', None)
-            views_num = int(ms['views']) if isinstance(ms, dict) and ms.get('views') else 0
+            views_num = int(ms['views']) if isinstance(ms, dict) and str(ms.get('views', '')).isdigit() else 0
             out.append({
-                'vid': vid, 'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
-                'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                'vid': vid, 'title': title,
+                'link': f"https://www.youtube.com/watch?v={vid}",
+                'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                 'date': date_str, 'views': format_view_text(views_num) if views_num else '집계중',
-                'views_num': views_num, 'is_short': is_short, '_age_min': age_min
+                'views_num': views_num, 'duration': '', 'is_short': is_short,
+                'is_live_now': False, '_force_long': force_long, '_exact_ts': exact_ts, '_age_min': age_min
             })
-    except Exception: pass
+    except Exception:
+        pass
     return out
 
-def extract_videos_from_innertube(data_node, max_scan=30, owner_keywords=None, target_cid=None, force_long_only=True):
+def extract_videos_from_innertube(data_node, max_scan=36, owner_keywords=None, target_cid=None, force_long_only=True):
     videos, seen_vids = [], set()
     def walk(obj):
-        if len(videos) >= max_scan: return
+        if len(videos) >= max_scan:
+            return
         if isinstance(obj, dict):
-            if 'channelFeaturedContentRenderer' in obj or 'channelVideoPlayerRenderer' in obj: return
+            if 'channelFeaturedContentRenderer' in obj or 'channelVideoPlayerRenderer' in obj:
+                return
             if 'videoRenderer' in obj:
-                vr = obj['videoRenderer']; vid = vr.get('videoId', '')
+                vr = obj['videoRenderer']
+                vid = vr.get('videoId', '')
                 if vid and vid not in seen_vids:
-                    is_short = '/shorts/' in vr.get('navigationEndpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '')
-                    if is_short and force_long_only: return
+                    if 'upcomingEventData' in vr:
+                        return
+                    nav = vr.get('navigationEndpoint', {})
+                    nav_url = nav.get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '')
+                    is_short = ('/shorts/' in nav_url) or ('reelWatchEndpoint' in nav)
+                    if is_short and force_long_only:
+                        return
                     if owner_keywords or target_cid:
                         runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', []) or vr.get('shortBylineText', {}).get('runs', [])
                         oname = "".join(r.get('text', '') for r in runs)
                         oid = runs[0].get('navigationEndpoint', {}).get('browseEndpoint', {}).get('browseId', '') if runs else ""
-                        if (oname or oid) and not ((target_cid and oid == target_cid) or (owner_keywords and any(k.lower() in oname.lower() for k in owner_keywords))): return
+                        if (oname or oid) and not ((target_cid and oid == target_cid) or (owner_keywords and any(k.lower() in oname.lower() for k in owner_keywords))):
+                            return
                     t_runs = vr.get('title', {}).get('runs', [])
                     title = "".join(r.get('text', '') for r in t_runs) if t_runs else vr.get('title', {}).get('simpleText', '')
-                    pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', []))).replace('스트리밍 시간:', '').replace('최초 공개:', '').strip()
+                    pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', [])))
+                    pub = re.sub(r'^(스트리밍 시간:|최초 공개:|Streamed|Premiered)\s*', '', pub, flags=re.IGNORECASE).strip()
                     v_raw = vr.get('viewCountText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('viewCountText', {}).get('runs', []))
-                    if '시청 중' in v_raw or '예정' in pub or not pub or not title: return
-                    seen_vids.add(vid); v_fmt = format_view_text(v_raw)
+                    dur = vr.get('lengthText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('lengthText', {}).get('runs', []))
+                    badges = vr.get('badges', []) or []
+                    is_live_now = ('시청 중' in v_raw) or ('watching' in v_raw.lower()) or any(b.get('metadataBadgeRenderer', {}).get('style') == 'BADGE_STYLE_TYPE_LIVE_NOW' for b in badges if isinstance(b, dict))
+                    if not title or ('예정' in pub and not is_live_now):
+                        return
+                    if not pub and not is_live_now:
+                        return
+                    seen_vids.add(vid)
+                    v_fmt = format_view_text(v_raw)
                     videos.append({
-                        'vid': vid, 'title': f"[Shorts] {title}" if (is_short and not title.startswith('[Shorts]')) else title,
-                        'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                        'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_fmt), 'is_short': is_short, '_age_min': parse_ko_age_to_minutes(pub)
+                        'vid': vid, 'title': title,
+                        'link': f"https://www.youtube.com/watch?v={vid}",
+                        'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                        'date': '🔴 LIVE' if is_live_now else pub,
+                        'views': v_fmt, 'views_num': parse_view_count_int(v_raw),
+                        'duration': '' if is_live_now else dur.strip(),
+                        'is_short': False if (force_long_only or is_live_now) else is_short,
+                        'is_live_now': is_live_now,
+                        '_force_long': bool(force_long_only and not is_short),
+                        '_exact_ts': False,
+                        '_age_min': 0 if is_live_now else parse_ko_age_to_minutes(pub)
                     })
-            else:
-                for v in obj.values(): walk(v)
+                return
+            if not force_long_only and 'shortsLockupViewModel' in obj:
+                sl = obj['shortsLockupViewModel']
+                vid = sl.get('onTap', {}).get('innertubeCommand', {}).get('reelWatchEndpoint', {}).get('videoId', '')
+                om = sl.get('overlayMetadata', {})
+                title = om.get('primaryText', {}).get('content', '').strip()
+                v_raw = om.get('secondaryText', {}).get('content', '').strip()
+                if vid and title and vid not in seen_vids:
+                    seen_vids.add(vid)
+                    videos.append({
+                        'vid': vid, 'title': title,
+                        'link': f"https://www.youtube.com/watch?v={vid}",
+                        'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                        'date': '쇼츠', 'views': format_view_text(v_raw),
+                        'views_num': parse_view_count_int(v_raw),
+                        'duration': '', 'is_short': True, 'is_live_now': False,
+                        '_force_long': False, '_exact_ts': False, '_age_min': 50000
+                    })
+                return
+            for v in obj.values():
+                walk(v)
         elif isinstance(obj, list):
-            for it in obj: walk(it)
+            for it in obj:
+                walk(it)
     walk(data_node)
     return videos
 
 def fetch_single_channel(ch):
     cid = resolve_exact_channel_id(ch)
-    mode, max_vids = ch.get('mode', 'LONG_ONLY'), int(ch.get('max_videos', 4))
-    max_months = 18 if max_vids >= 10 else 10
-    rss_all, tab_long_vids, is_live = [], [], False
+    mode, max_vids = ch.get('mode', 'LONG_ONLY'), int(ch.get('max_videos', 8))
+    rss_all, rss_long, tab_long_vids, is_live = [], [], [], False
+    subs_text, subs_num, video_count_text = '', 0, ''
     b_url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+
     if cid.startswith('UC'):
         rss_all = fetch_channel_rss_videos(cid)
-        if rss_all: is_live = True
+        if rss_all:
+            is_live = True
         try:
-            res = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": "EgZ2aWRlb3M="}, headers=COMMON_HEADERS, timeout=3.5)
+            res = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": "EgZ2aWRlb3M="}, headers=COMMON_HEADERS, timeout=3.8)
             if res.status_code == 200:
-                tabs = res.json().get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', [])
+                b_json = res.json()
+                subs_text, subs_num, video_count_text = extract_channel_header_stats(b_json)
+                tabs = b_json.get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', [])
                 v_content, v_params = None, None
                 for t in tabs:
                     tr = t.get('tabRenderer', {})
                     if tr.get('title', '') in ('동영상', 'Videos') or tr.get('endpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '').endswith('/videos'):
-                        v_content, v_params = tr.get('content'), tr.get('endpoint', {}).get('browseEndpoint', {}).get('params')
+                        v_content = tr.get('content')
+                        v_params = tr.get('endpoint', {}).get('browseEndpoint', {}).get('params')
                         break
-                scan_limit = max(24, max_vids + 12)
-                if v_content: tab_long_vids = extract_videos_from_innertube(v_content, scan_limit, force_long_only=True)
+                scan_limit = max(28, max_vids + 14)
+                if v_content:
+                    tab_long_vids = extract_videos_from_innertube(v_content, scan_limit, force_long_only=True)
                 elif v_params:
                     res2 = requests.post(b_url, json={"context": INNERTUBE_CONTEXT, "browseId": cid, "params": v_params}, headers=COMMON_HEADERS, timeout=3.5)
                     if res2.status_code == 200:
-                        for t2 in res2.json().get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', []):
+                        b2_json = res2.json()
+                        if not subs_num:
+                            subs_text, subs_num, video_count_text = extract_channel_header_stats(b2_json)
+                        for t2 in b2_json.get('contents', {}).get('twoColumnBrowseResultsRenderer', {}).get('tabs', []):
                             if t2.get('tabRenderer', {}).get('content'):
                                 tab_long_vids.extend(extract_videos_from_innertube(t2['tabRenderer']['content'], scan_limit, force_long_only=True))
-                if tab_long_vids: is_live = True
-        except Exception: pass
+                if tab_long_vids:
+                    is_live = True
+        except Exception:
+            pass
 
-    pool = (rss_all + tab_long_vids) if mode == 'ALL_LATEST' else ([v for v in rss_all if not v.get('is_short')] + tab_long_vids)
-    vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=max_months)
-    if len(vids) < min(3, max_vids):
+        # /videos 탭 롱폼이 적게 잡히면 YouTube UULF(롱폼 전용) RSS로 2차 보강
+        if len(tab_long_vids) < 4:
+            rss_long = fetch_channel_rss_videos(cid, playlist_id="UULF" + cid[2:], force_long=True)
+            if rss_long:
+                is_live = True
+
+        # 헤더에서 구독자 수 못 잡혔을 때만 HTML 백업
+        if not subs_num:
+            fb_st, fb_sn, fb_vc = fetch_channel_subs_html_fallback(cid)
+            if fb_sn:
+                subs_text, subs_num = fb_st, fb_sn
+            if fb_vc and not video_count_text:
+                video_count_text = fb_vc
+
+    pool = (rss_all + rss_long + tab_long_vids) if mode == 'ALL_LATEST' else ([v for v in rss_all if not v.get('is_short')] + rss_long + tab_long_vids)
+    min_long_keep = min(6, max_vids) if mode == 'ALL_LATEST' else 0
+    vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=36, min_long_keep=min_long_keep)
+
+    if len(vids) < 2:
         for fb in ch.get('fallback', []):
             age_m = parse_ko_age_to_minutes(fb['date'])
-            pool.append({'vid': fb['vid'], 'title': fb['title'], 'link': f"https://www.youtube.com/watch?v={fb['vid']}", 'thumb': f"https://i.ytimg.com/vi/{fb['vid']}/mqdefault.jpg", 'date': format_minutes_to_ko_date(age_m), 'views': fb['views'], 'views_num': parse_view_count_int(fb['views']), 'is_short': fb.get('is_short', False), '_age_min': age_m})
-        vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=max_months)
-    return {'key': ch['key'], 'name': ch['name'], 'group': ch['group'], 'handle': ch['handle'], 'videos': vids[:max_vids], 'is_live': is_live, 'mode': mode, 'max_videos': max_vids}
+            pool.append({
+                'vid': fb['vid'], 'title': fb['title'],
+                'link': f"https://www.youtube.com/watch?v={fb['vid']}",
+                'thumb': f"https://i.ytimg.com/vi/{fb['vid']}/mqdefault.jpg",
+                'date': format_minutes_to_ko_date(age_m), 'views': fb['views'],
+                'views_num': parse_view_count_int(fb['views']), 'duration': '',
+                'is_short': fb.get('is_short', False), 'is_live_now': False,
+                '_force_long': not fb.get('is_short', False), '_exact_ts': False, '_age_min': age_m
+            })
+        vids = deduplicate_and_sort_videos(pool, max_count=max_vids, reject_older_than_months=36, min_long_keep=min_long_keep)
+
+    return {
+        'key': ch['key'], 'name': ch['name'], 'group': ch['group'], 'id': cid,
+        'handle': ch['handle'], 'videos': vids[:max_vids], 'is_live': is_live,
+        'mode': mode, 'max_videos': max_vids,
+        'subs_text': subs_text, 'subs_num': subs_num, 'video_count_text': video_count_text
+    }
 
 def fetch_ryd_stats(vid):
     try:
-        res = requests.get(f"https://returnyoutubedislikeapi.com/votes?videoId={vid}", headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'Accept': 'application/json'}, timeout=2.2)
+        res = requests.get(f"https://returnyoutubedislikeapi.com/votes?videoId={vid}", headers={'User-Agent': COMMON_HEADERS['User-Agent'], 'Accept': 'application/json'}, timeout=2.0)
         if res.status_code == 200:
             d = res.json()
             return vid, {'ok': True, 'likes': int(d.get('likes') or 0), 'dislikes': int(d.get('dislikes') or 0), 'rawLikes': int(d.get('rawLikes') or 0), 'rawDislikes': int(d.get('rawDislikes') or 0), 'rating': round(float(d.get('rating') or 0), 2), 'viewCount': int(d.get('viewCount') or 0)}
-    except Exception: pass
+    except Exception:
+        pass
     return vid, {'ok': False, 'likes': 0, 'dislikes': 0, 'rawLikes': 0, 'rawDislikes': 0, 'rating': 0, 'viewCount': 0}
 
 def fetch_single_video_comment_count(vid):
     try:
         res = requests.post("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "videoId": vid}, headers=COMMON_HEADERS, timeout=3.0)
-        if res.status_code != 200: return vid, {'ok': False, 'comments': 0, 'raw': ''}
+        if res.status_code != 200:
+            return vid, {'ok': False, 'comments': 0, 'raw': ''}
         data = res.json()
         found_raw, disabled = "", False
         def walk(obj):
             nonlocal found_raw, disabled
-            if found_raw: return
+            if found_raw:
+                return
             if isinstance(obj, dict):
                 if 'commentsEntryPointHeaderRenderer' in obj:
                     cc = obj['commentsEntryPointHeaderRenderer'].get('commentCount', {})
                     txt = cc.get('simpleText', '') or "".join(r.get('text', '') for r in cc.get('runs', []))
-                    if txt: found_raw = txt.strip(); return
+                    if txt:
+                        found_raw = txt.strip()
+                        return
                 if 'engagementPanelSectionListRenderer' in obj:
                     ep = obj['engagementPanelSectionListRenderer']
                     if ep.get('panelIdentifier') == 'engagement-panel-comments-section' or ep.get('targetId') == 'engagement-panel-comments-section':
                         ci = ep.get('header', {}).get('engagementPanelTitleHeaderRenderer', {}).get('contextualInfo', {})
                         txt = ci.get('simpleText', '') or "".join(r.get('text', '') for r in ci.get('runs', []))
-                        if txt: found_raw = txt.strip(); return
+                        if txt:
+                            found_raw = txt.strip()
+                            return
                 if 'messageRenderer' in obj:
                     mr = obj['messageRenderer'].get('text', {})
                     mt = mr.get('simpleText', '') or "".join(r.get('text', '') for r in mr.get('runs', []))
-                    if '사용 중지' in mt or 'turned off' in mt.lower(): disabled = True
-                for v in obj.values(): walk(v)
+                    if '사용 중지' in mt or 'turned off' in mt.lower():
+                        disabled = True
+                for v in obj.values():
+                    walk(v)
             elif isinstance(obj, list):
-                for it in obj: walk(it)
+                for it in obj:
+                    walk(it)
         walk(data)
-        if found_raw: return vid, {'ok': True, 'comments': parse_view_count_int(found_raw), 'raw': found_raw, 'disabled': False}
-        if disabled: return vid, {'ok': True, 'comments': 0, 'raw': '댓글중지', 'disabled': True}
-    except Exception: pass
+        if found_raw:
+            return vid, {'ok': True, 'comments': parse_view_count_int(found_raw), 'raw': found_raw, 'disabled': False}
+        if disabled:
+            return vid, {'ok': True, 'comments': 0, 'raw': '댓글중지', 'disabled': True}
+    except Exception:
+        pass
     return vid, {'ok': False, 'comments': 0, 'raw': '', 'disabled': False}
 
 def fetch_youtube_hot_search():
     videos, seen_vids = [], set()
     try:
-        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 벌금형 모욕죄 흑백요리사3", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.2)
+        res = requests.post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", json={"context": INNERTUBE_CONTEXT, "query": "백종원 더본코리아 푸드트럭 흑백요리사3", "params": "CAI="}, headers=COMMON_HEADERS, timeout=3.2)
         if res.status_code == 200:
             def walk(obj):
-                if len(videos) >= 24: return
+                if len(videos) >= 26:
+                    return
                 if isinstance(obj, dict):
                     if 'videoRenderer' in obj:
-                        vr = obj['videoRenderer']; vid = vr.get('videoId', '')
-                        if vid and vid not in seen_vids:
+                        vr = obj['videoRenderer']
+                        vid = vr.get('videoId', '')
+                        if vid and vid not in seen_vids and 'upcomingEventData' not in vr:
                             t_runs = vr.get('title', {}).get('runs', [])
                             title = "".join(r.get('text', '') for r in t_runs) if t_runs else vr.get('title', {}).get('simpleText', '')
-                            if not any(k in title for k in ['백종원', '더본', '빽다방', '홍콩반점', '연돈', '오재나', '빽보이', '신공', '조선연예실록', '흑백요리사']): return
+                            if not any(k in title for k in ['백종원', '더본', '빽다방', '홍콩반점', '연돈', '오재나', '빽보이', '신공', '조선연예실록', '흑백요리사', 'Paik', '탐코', '커클랜드']):
+                                return
                             runs = vr.get('ownerText', {}).get('runs', []) or vr.get('longBylineText', {}).get('runs', [])
-                            pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', []))).replace('스트리밍 시간:', '').replace('최초 공개:', '').strip()
+                            pub = (vr.get('publishedTimeText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('publishedTimeText', {}).get('runs', [])))
+                            pub = re.sub(r'^(스트리밍 시간:|최초 공개:|Streamed|Premiered)\s*', '', pub, flags=re.IGNORECASE).strip()
                             v_raw = vr.get('viewCountText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('viewCountText', {}).get('runs', []))
-                            if '시청 중' in v_raw or '예정' in pub or not pub: return
-                            seen_vids.add(vid); v_fmt = format_view_text(v_raw)
-                            videos.append({'vid': vid, 'title': title, 'channel': runs[0].get('text', '유튜브') if runs else '유튜브', 'link': f"https://www.youtube.com/watch?v={vid}", 'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg", 'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_fmt), '_age_min': parse_ko_age_to_minutes(pub)})
+                            dur = vr.get('lengthText', {}).get('simpleText', '') or "".join(r.get('text', '') for r in vr.get('lengthText', {}).get('runs', []))
+                            if '시청 중' in v_raw or 'watching' in v_raw.lower() or '예정' in pub or not pub:
+                                return
+                            seen_vids.add(vid)
+                            v_fmt = format_view_text(v_raw)
+                            nav_url = vr.get('navigationEndpoint', {}).get('commandMetadata', {}).get('webCommandMetadata', {}).get('url', '')
+                            videos.append({
+                                'vid': vid, 'title': title,
+                                'channel': runs[0].get('text', '유튜브') if runs else '유튜브',
+                                'link': f"https://www.youtube.com/watch?v={vid}",
+                                'thumb': f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                                'date': pub, 'views': v_fmt, 'views_num': parse_view_count_int(v_raw),
+                                'duration': dur.strip(), 'is_short': '/shorts/' in nav_url,
+                                '_age_min': parse_ko_age_to_minutes(pub)
+                            })
                     else:
-                        for v in obj.values(): walk(v)
+                        for v in obj.values():
+                            walk(v)
                 elif isinstance(obj, list):
-                    for it in obj: walk(it)
+                    for it in obj:
+                        walk(it)
             walk(res.json())
-    except Exception: pass
-    return deduplicate_and_sort_videos(videos, max_count=10, reject_older_than_months=3)
+    except Exception:
+        pass
+    return deduplicate_and_sort_videos(videos, max_count=12, reject_older_than_months=3)
 
-# --- 5. V32 HTML 조립 ---
+# --- 5. V33 HTML 조립 ---
 def generate_html_string():
-    with ThreadPoolExecutor(max_workers=14) as executor:
+    with ThreadPoolExecutor(max_workers=15) as executor:
         f_dc = executor.submit(get_dc_best_posts_with_page2)
         f_news = executor.submit(get_latest_news)
         f_status = executor.submit(fetch_status_radar_feeds)
@@ -1171,18 +1582,37 @@ def generate_html_string():
         youtube_data = [f.result() for f in f_yt]
         yt_hot_search = f_yt_search.result()
 
-    ryd_target_vids = []
+    # 전 채널 1차 RYD 선로딩 (2.2초 상한 가드로 타임아웃 차단 · 나머지는 브라우저 자동 보충)
+    ryd_target_vids, ryd_seen = [], set()
     for ch in youtube_data:
-        if ch['key'] in ('OZN', 'PAIK'):
-            ryd_target_vids.extend([v['vid'] for v in ch['videos'][:8] if v.get('vid')])
-        elif ch['key'] in ('MRSTORY', 'TAMKO', 'SILLOK'):
-            ryd_target_vids.extend([v['vid'] for v in ch['videos'][:3] if v.get('vid')])
+        vids = ch.get('videos') or []
+        ordered = [v for v in vids if not v.get('is_short')] + [v for v in vids if v.get('is_short')]
+        limit = 4 if ch['key'] in ('OZN', 'PAIK', 'MRPAIK') else 2
+        added = 0
+        for v in ordered:
+            vid = v.get('vid')
+            if vid and vid not in ryd_seen:
+                ryd_seen.add(vid)
+                ryd_target_vids.append(vid)
+                added += 1
+                if added >= limit:
+                    break
 
     ryd_map = {}
     if ryd_target_vids:
-        with ThreadPoolExecutor(max_workers=10) as ryd_ex:
-            for vid, stats in ryd_ex.map(fetch_ryd_stats, list(dict.fromkeys(ryd_target_vids))):
-                ryd_map[vid] = stats
+        ryd_ex = ThreadPoolExecutor(max_workers=16)
+        try:
+            futs = [ryd_ex.submit(fetch_ryd_stats, vid) for vid in ryd_target_vids[:24]]
+            done, _ = futures_wait(futs, timeout=2.2)
+            for f in done:
+                try:
+                    vid, stats = f.result()
+                    if stats.get('ok'):
+                        ryd_map[vid] = stats
+                except Exception:
+                    pass
+        finally:
+            ryd_ex.shutdown(wait=False)
 
     kst = timezone(timedelta(hours=9))
     current_time = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
@@ -1215,7 +1645,7 @@ def generate_html_string():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="strict-origin-when-cross-origin">
-    <title>THEBORN OSINT COMMAND · V32</title>
+    <title>THEBORN OSINT COMMAND · V33</title>
     <style>{css_code}</style>
 </head>
 <body>
@@ -1230,7 +1660,7 @@ def generate_html_string():
                 </div>
             </div>
             <div class="brand-name">빽모니터링 <span>COMMAND</span></div>
-            <div class="brand-ver">OSINT PRO V32 · BODY SCAN</div>
+            <div class="brand-ver">OSINT PRO V33 · YT GRID</div>
         </div>
 
         <nav class="nav-menu">
@@ -1366,12 +1796,12 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 2: 📺 더본뉴스 (V32 · 순차 본문 검증 큐 + 문맥 가중치 확신도%) -->
+            <!-- VIEW 2: 📺 더본뉴스 (순차 본문 검증 큐 + 문맥 가중치 확신도%) -->
             <section id="view-news" class="view-section">
                 <div class="panel" style="margin-bottom:14px;">
                     <div class="panel-head" style="margin-bottom:10px;">
                         <div style="display:flex; align-items:center; gap:9px; flex-wrap:wrap;">
-                            <span class="panel-title">📺 더본뉴스 (V32 · 순차 본문 분석)</span>
+                            <span class="panel-title">📺 더본뉴스 (V33 · 순차 본문 분석)</span>
                             {api_badge_html}
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -1507,14 +1937,14 @@ def generate_html_string():
                 </div>
             </section>
 
-            <!-- VIEW 3: 🥊 유튜브 12-ROUND FIGHT NIGHT -->
+            <!-- VIEW 3: 🥊 유튜브 12-ROUND FIGHT NIGHT (V33 · 전채널 RYD·구독자 추적·바둑판 뷰) -->
             <section id="view-youtube" class="view-section">
                 <div class="fight-arena">
                     <div class="fight-topbar">
                         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                             <span class="live-pulse-tag"><span class="live-pulse-dot"></span>LIVE 12R MATCH</span>
                             <span style="font-size:1.08em; font-weight:900; color:#fff;">🥊 김재환 PD <span style="color:var(--amber);">VS</span> 백종원 <span style="color:var(--red); font-size:0.86em;">(스폰서 · 댓글통제)</span></span>
-                            <span class="badge b-pr" id="rydStatusBadge">RYD 표본 수집중...</span>
+                            <span class="badge b-pr" id="rydStatusBadge">전 채널 RYD 수집중...</span>
                             <span class="badge b-gen" id="commentStatusBadge">💬 댓글 밀도 스캔 대기</span>
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -1523,7 +1953,7 @@ def generate_html_string():
                                 <button id="btnBattleAll12" class="tab-pill" onclick="setBattleScope('ALL12')">🥊 최근 12편 풀매치</button>
                                 <button id="btnBattleShort4" class="tab-pill" onclick="setBattleScope('SHORT4')">⚡ 최근 4편 단기전</button>
                             </div>
-                            <button class="btn btn-cyan" style="padding:4px 9px; font-size:0.75em;" onclick="refreshRydFromBrowser(true); refreshCommentsFromServer(true);">🔄 RYD·댓글 재조회</button>
+                            <button class="btn btn-cyan" style="padding:4px 9px; font-size:0.75em;" onclick="refreshRydFromBrowser(true); refreshCommentsFromServer(true);">🔄 전 채널 RYD·댓글 재조회</button>
                         </div>
                     </div>
                     <div class="hud-stage">
@@ -1552,32 +1982,54 @@ def generate_html_string():
                         <div class="momentum-dual" id="momentumDualChart"></div>
                     </div>
                     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:9px; font-size:0.71em; color:var(--muted);">
-                        <span>💡 <b>👻 유령 조회수 판독:</b> 1만 뷰당 댓글이 5개 미만이면서 싫어요 비율이 높으면 스폰서 광고 유입 + 댓글 검열 의심 구간으로 표시됩니다.</span>
+                        <span>💡 <b>👻 유령 조회수 판독:</b> 1만 뷰당 댓글이 5개 미만이면서 싫어요 비율이 높으면 프로모션 유입 + 댓글 검열 의심 구간으로 표시됩니다.</span>
                         <span>Data: <a href="https://returnyoutubedislike.com" target="_blank" style="color:var(--cyan); text-decoration:underline;">RYD API</a> + YouTube Live</span>
                     </div>
                 </div>
-                <div class="panel" style="margin-bottom:14px; padding:10px 16px;">
+
+                <!-- V33 신규: 전 채널 구독자 실시간 전광판 (직전 방문 대비 증감 자동 기록) -->
+                <div class="panel yt-subs-panel" id="ytSubsStrip"></div>
+
+                <!-- V33 유튜브 컨트롤 바: 진영/풀폭 + 바둑판/리스트 + 롱폼/쇼츠 필터 -->
+                <div class="panel" style="margin-bottom:14px; padding:10px 14px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                        <span style="font-size:0.88em; font-weight:700; color:var(--sub);">📺 채널별 컴팩트 라이브 피드 (오재나·백종원 12편 / Mr. Story 10편 / 서브 4~6편)</span>
-                        <div class="tab-pills">
-                            <button class="tab-pill active" onclick="switchYtArenaMode('VERSUS', this)">⚔️ 비판 vs 공식 2분할</button>
-                            <button class="tab-pill" onclick="switchYtArenaMode('SEARCH', this)">🔥 전체 유튜브 최신 검색</button>
+                        <div class="tab-pills" id="ytArenaModeTabs">
+                            <button class="tab-pill active" data-mode="VERSUS" onclick="switchYtArenaMode('VERSUS', this)">⚔️ 비판 vs 공식 2분할</button>
+                            <button class="tab-pill" data-mode="OFFICIAL_FULL" onclick="switchYtArenaMode('OFFICIAL_FULL', this)">🛡️ 더본 공식 크게</button>
+                            <button class="tab-pill" data-mode="CRITIC_FULL" onclick="switchYtArenaMode('CRITIC_FULL', this)">⚡ 비판 진영 크게</button>
+                            <button class="tab-pill" data-mode="SEARCH" onclick="switchYtArenaMode('SEARCH', this)">🔥 전체 최신 검색</button>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <div class="tab-pills" id="ytGlobalFmtTabs">
+                                <button class="tab-pill active" data-fmt="ALL" onclick="setYtGlobalFormat('ALL', this)">전체</button>
+                                <button class="tab-pill" data-fmt="LONG" onclick="setYtGlobalFormat('LONG', this)">🎬 롱폼만</button>
+                                <button class="tab-pill" data-fmt="SHORT" onclick="setYtGlobalFormat('SHORT', this)">⚡ 쇼츠만</button>
+                            </div>
+                            <div class="tab-pills" id="ytLayoutTabs">
+                                <button id="btnYtLayoutGrid" class="tab-pill active" onclick="setYtLayout('GRID')">🍱 바둑판</button>
+                                <button id="btnYtLayoutList" class="tab-pill" onclick="setYtLayout('LIST')">📋 리스트</button>
+                            </div>
                         </div>
                     </div>
                 </div>
+
                 <div id="ytVersusContainer" class="grid-2">
                     <div class="panel" style="border-color:rgba(16,185,129,0.35);">
-                        <div class="panel-head"><span class="panel-title" style="color:var(--green);">⚡ 비판 진영 (오재나 · Mr. Story · 탐코 · 조선연예실록)</span><span class="badge b-green">오가닉 + 실물리뷰</span></div>
+                        <div class="panel-head"><span class="panel-title" style="color:var(--green);">⚡ 비판 진영 (오재나 · Mr. Story · 탐코 · 조선연예실록)</span><span class="badge b-green">전 채널 RYD</span></div>
                         <div id="ytCriticArena"></div>
                     </div>
                     <div class="panel" style="border-color:rgba(255,77,109,0.35);">
-                        <div class="panel-head"><span class="panel-title" style="color:var(--red);">🛡️ 백종원 본채널 12편 · 더본 공식 (+미국채널)</span><span class="badge b-risk">본채널 12편 / 서브 통합</span></div>
+                        <div class="panel-head"><span class="panel-title" style="color:var(--red);">🛡️ 더본 공식 (본채널 · Mr. Paik · TBK · 테이스티 · NOW)</span><span class="badge b-risk">전 채널 RYD · 추정비</span></div>
                         <div id="ytOfficialArena"></div>
                     </div>
                 </div>
+                <div id="ytFullContainer" class="panel" style="display:none;">
+                    <div class="panel-head"><span class="panel-title" id="ytFullArenaTitle">🛡️ 더본 공식 전체 보기</span><span class="badge b-risk" id="ytFullArenaBadge">바둑판 풀폭</span></div>
+                    <div id="ytFullArena" class="yt-full-wall"></div>
+                </div>
                 <div id="ytSearchContainer" class="panel" style="display:none;">
-                    <div class="panel-head"><span class="panel-title">🔥 전체 유튜브 최신 이슈 검색 결과</span></div>
-                    <div id="ytSearchArena"></div>
+                    <div class="panel-head"><span class="panel-title">🔥 전체 유튜브 최신 이슈 검색 결과</span><span class="badge b-pr">RYD 포함</span></div>
+                    <div id="ytSearchArena" class="yt-full-wall"></div>
                 </div>
             </section>
 
@@ -1676,10 +2128,10 @@ class handler(BaseHTTPRequestHandler):
 
         if action == 'yt_comments':
             raw_vids = qs.get('vids', [''])[0]
-            vids = [v.strip() for v in raw_vids.split(',') if re.match(r'^[A-Za-z0-9_-]{8,16}$', v.strip())][:16]
+            vids = [v.strip() for v in raw_vids.split(',') if re.match(r'^[A-Za-z0-9_-]{8,16}$', v.strip())][:20]
             out = {}
             if vids:
-                with ThreadPoolExecutor(max_workers=8) as ex:
+                with ThreadPoolExecutor(max_workers=10) as ex:
                     for vid, res in ex.map(fetch_single_video_comment_count, vids):
                         out[vid] = res
             self.send_response(200)
@@ -1700,4 +2152,4 @@ class handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with open("theborn_dashboard.html", "w", encoding="utf-8") as f:
         f.write(generate_html_string())
-    print("✅ theborn_dashboard.html V32 생성 완료!")
+    print("✅ theborn_dashboard.html V33 생성 완료!")
