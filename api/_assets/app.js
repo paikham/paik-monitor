@@ -1,8 +1,15 @@
 // =============================================================================
-// THEBORN OSINT COMMAND · V33  [PART 1 / 2]
-// (유튜브 전 채널 RYD·추정비 + 썸네일 바둑판 + 구독자 증감 + 순차 본문 분석)
+// THEBORN OSINT COMMAND · V34  (TACTICAL LIVE HUD)
+// (청원 미션 게이지 · 속보 티커 · 오분류 보정 · 광고/유령 탐지 · 유튜브 정렬)
 // =============================================================================
 const BOOT_DATA = window.__THEBORN_DATA__ || {};
+const PETITION_DATA = BOOT_DATA.petitionData || {
+    id: '5CFD0F1B56340A7DE064ECE7A7064E8B',
+    title: '모욕죄 폐지 및 표현의 자유 보장을 위한 「형법」 제311조 개정 촉구',
+    url: 'https://petitions.assembly.go.kr/proceed/onGoingAll/5CFD0F1B56340A7DE064ECE7A7064E8B',
+    startDate: '2026-12-14', endDate: '2027-01-13', goal: 50000,
+    count: 27343, live: false, updatedAt: '2026-12-27 13:28'
+};
 const DC_POSTS = BOOT_DATA.dcPosts || [];
 const DC_PAGE2_POSTS = BOOT_DATA.dcPage2Posts || [];
 const DC_PAGE2_META = BOOT_DATA.dcPage2Meta || { nos: [], titles: [] };
@@ -31,6 +38,7 @@ const AUTO_REFRESH_STATE_KEY = 'theborn_auto_refresh_master';
 const ACTIVE_VIEW_KEY = 'theborn_v20_active_view';
 const YT_LAYOUT_KEY = 'theborn_yt_layout_v33';
 const YT_SUBS_SNAP_KEY = 'theborn_yt_subs_snap_v33';
+const PETITION_MANUAL_KEY = 'theborn_petition_manual_v34';
 
 const REPORTER_SHIELD_NAMES = new Set(['황재용', '이지완', '김현정', '엄현식', '최훈민']);
 
@@ -61,6 +69,7 @@ let currentOverviewYtGroup = 'CRITIC';
 let ytArenaMode = 'VERSUS';    // 'VERSUS' | 'OFFICIAL_FULL' | 'CRITIC_FULL' | 'SEARCH'
 let ytGlobalFormat = 'ALL';    // 'ALL' | 'LONG' | 'SHORT'
 let ytLayoutMode = 'GRID';     // 'GRID' | 'LIST'
+let ytSortMode = 'LATEST';     // 'LATEST' | 'VIEWS' | 'DISLIKES' | 'GHOST'
 let ytSubsDiffMap = {};
 let ytSubsPrevTime = '';
 let battleScope = 'BAEK_ONLY';
@@ -98,7 +107,10 @@ userNewsKw.PR = userNewsKw.PR.filter(w => w !== '소유진');
     '벌금형', '과징금', '과태료', '사법 제재', '식품위생법', '농지법', '입틀막', '보복출점',
     '본업 줄', '수익화 시계', '홍보보다', '쪼그라든', '적자 장기화', '폐점 비율',
     '성장 공식 흔들', '3강 체제 균열', '600억 증발', '동시 폐점', '비꼰 댓글',
-    '뼈 때리는', '얼굴 쏙 빠진', '증거개시'
+    '뼈 때리는', '얼굴 쏙 빠진', '증거개시',
+    '제발회 불참', '제작발표회 불참', '공식석상', '약점 잡혔', '적절성', '도마에',
+    '특혜 논란', '편중 우려', '시험대', '선언적', '명분 흔들', '엇갈린 시선',
+    '차액가맹금', '6분기 연속 적자', '제초용 버너', '백마분타', '독두꺼비'
 ].forEach(k => { if (!userNewsKw.RISK.includes(k)) userNewsKw.RISK.unshift(k); });
 
 [
@@ -112,7 +124,8 @@ userNewsKw.PR = userNewsKw.PR.filter(w => w !== '소유진');
 [
     '푸드트럭', '불고기피자', 'K피자', 'TBK 소스', '샌드박스', '미니언즈', '들썩',
     '인구소멸', 'K-로컬', 'ESG', '씨앗호떡', '계란빵', '소유진 내조',
-    '마데핫리뷰', '노하우 폭발', '서비스·노하우', '윙 투혼', '롤링파스타', '홈파티'
+    '마데핫리뷰', '노하우 폭발', '서비스·노하우', '윙 투혼', '롤링파스타', '홈파티',
+    '우리은행', '상생금융', '데이비드 리', '고기깡패', '열탄불고기피자', '연돈튀김덮밥'
 ].forEach(k => { if (!userNewsKw.PR.includes(k)) userNewsKw.PR.unshift(k); });
 
 localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
@@ -120,7 +133,7 @@ localStorage.setItem(NEWS_STORAGE_KEY, JSON.stringify(userNewsKw));
 let userRadarKw = loadStored(RADAR_STORAGE_KEY, DEFAULT_RADAR_KW);
 if (!Array.isArray(userRadarKw.BOOST)) userRadarKw.BOOST = [...(DEFAULT_RADAR_KW.BOOST || [])];
 if (!Array.isArray(userRadarKw.STOP)) userRadarKw.STOP = [...(DEFAULT_RADAR_KW.STOP || [])];
-['인구소멸', '국민청원', '이연복', '목란', '롤링파스타', '커클랜드', '구독자'].forEach(bw => {
+['인구소멸', '국민청원', '이연복', '목란', '롤링파스타', '커클랜드', '구독자', '우리은행', '제발회', '데이비드리', '열탄불고기피자', '차액가맹금', '제초용버너', '백마분타'].forEach(bw => {
     if (!userRadarKw.BOOST.includes(bw)) userRadarKw.BOOST.unshift(bw);
 });
 ['la서', '현지', '운영', '굽는다', '식품사업', '직접', '도전', '검증', '공략', '활용'].forEach(sw => {
@@ -365,6 +378,9 @@ const JS_HARD_RISK = [
     [/적자\s*수렁|반토막|적자\s*전환|무색|3분기도\s*적자|연속\s*적자.*폭락|주가.*폭락|신저가|국내는.*휘청|부진의\s*수렁|신사업은\s*걸음마|수익화\s*시계/, '실적 악화·수익성 우려'],
     [/유출|침해|해킹|KISA|개인정보|계좌정보|보안\s*논란|수탁사/, '보안·유출 사고'],
     [/무더기\s*고소|수백명\s*고소|강공\s*택한|쪼개기|합의금\s*장사|입틀막|종토방.*고소|변호사\s*일침|청구포기|패소|피고소|모욕죄|증거개시|고소당했다|내\s*글도\s*안\s*보고/, '고소 남발·법적 대응'],
+    [/제작발표회.{0,12}불참|제발회.{0,12}불참|공식석상.{0,10}피하|약점\s*잡혔|두\s*시즌\s*연속.{0,10}불참|두\s*사람만\s*빠졌|각오\s*한마디는/, '제발회 불참·회피 논란'],
+    [/적절성.{0,12}도마|특혜\s*논란|편중\s*우려|시험대\s*오른|실효성.{0,10}지적|선언적\s*업무협약|명분\s*흔들|엇갈린\s*시선|우리은행.*논란/, '우리은행 MOU 비판'],
+    [/차액가맹금|6분기\s*연속\s*적자|제초용\s*버너|상표권\s*(없|미등록|허위)|해외\s*4곳.*철수|전면\s*철수/, '가맹·법규 리스크'],
     [/보복출점|방문\s*취소|배달\s*실험\s*논란|원산지.*위반|꼼수|책임\s*회피|갑질|공정위|국감|불똥|경영\s*부담.*가중|또\s*악재/, '경영 논란·오너리스크']
 ];
 
@@ -469,6 +485,11 @@ function scoreTitleAndSnippet(rawTitle, snippet, press, useSnippet) {
     const pKwS = sn ? (userNewsKw.PR || []).filter(w => !pKwT.includes(w) && sn.includes(w)) : [];
     if (pKwT.length) add('PR', (pT ? 8 : 22) + Math.min(14, (pKwT.length - 1) * 6), pKwT[0], true);
     if (pKwS.length) add('PR', (pS ? 4 : 10) + Math.min(8, (pKwS.length - 1) * 4), pKwS[0], false);
+
+    // V34 보정: 제목에 명확한 리스크 룰이 적중했으면 단순 소재 단어(상생·협약·흑백3) PR 점수 감쇠
+    if (rT >= 1 && scores.RISK >= 55 && scores.PR > 0) {
+        scores.PR = Math.round(scores.PR * 0.35);
+    }
 
     // 제목 근거를 리드문 근거보다 항상 우선 표기
     const reasons = {};
@@ -1170,13 +1191,83 @@ const DEFAULT_STATUS_PINS = [
         builtIn: true
     },
     {
+        id: 'pin-petition-open',
+        date: '2026-12-14T10:00:00+09:00',
+        dateLabel: '2026-12-14 (월) · 국회 국민동의청원',
+        loc: '⚖️ 모욕죄 청원 공개',
+        region: 'KR',
+        title: '모욕죄(형법 제311조) 폐지·개정 국회 국민동의청원 본청원 개시',
+        sub: '30일간 5만명 목표 · 4일차 2만명, 11일차 2.5만명(50%) 돌파',
+        builtIn: true
+    },
+    {
+        id: 'pin-la-d7',
+        date: '2026-12-19T11:45:00+09:00',
+        dateLabel: '12/19(토) KST · Los Feliz Night Market',
+        loc: '🇺🇸 LA트럭 7일차(동시송출)',
+        region: 'US',
+        title: '579만 본채널 동시송출(동접 47~60명) & 스케치북 오븐 병목 자백',
+        sub: '구독자 10분 제한 채팅 통제 · 중고 트럭 2단 오븐 1대 한계 직접 시인',
+        builtIn: true
+    },
+    {
+        id: 'pin-la-d8',
+        date: '2026-12-20T06:45:00+09:00',
+        dateLabel: '12/20(일) KST · Little Tokyo Galleria',
+        loc: '🇺🇸 LA트럭 막날(200명 제한)',
+        region: 'US',
+        title: 'LA 푸드트럭 8일차 종료 (선착순 200명 · 피자 1인 1조각 배급)',
+        sub: '동시시청 11명 · 빽짜장·커피믹스 증정 · 상표 ® 미등록 표기 논란',
+        builtIn: true
+    },
+    {
+        id: 'pin-davidlee',
+        date: '2026-12-22T10:00:00+09:00',
+        dateLabel: '2026-12-22 (화) · 더본 테이스티',
+        loc: '🍕 데이비드 리 리뉴얼',
+        region: 'KR',
+        title: '빽보이피자 X 데이비드 리 열탄불고기피자 광고 공개',
+        sub: '유튜브 112.8만 뷰 vs 좋아요 332개(0.03%) · 배민 8천원 선착순 쿠폰 미소진',
+        builtIn: true
+    },
+    {
+        id: 'pin-woori',
+        date: '2026-12-24T10:00:00+09:00',
+        dateLabel: '2026-12-24 (목) · 우리은행 MOU',
+        loc: '🏦 우리은행 상생 MOU',
+        region: 'KR',
+        title: '우리은행-더본코리아 상생협약 체결 & 흑백3 제발회 2년 연속 불참 보도',
+        sub: '벌금형 확정 직후 파트너 선정 적절성 및 공적 보증 편중 논란 확산',
+        builtIn: true
+    },
+    {
         id: 'pin-ccw3',
         date: '2027-01-05T17:00:00+09:00',
         dateLabel: '2027-01-05 (화) · 넷플릭스',
         loc: '📺 흑백요리사3 공개',
         region: 'KR',
         title: '넷플릭스 《흑백요리사: 요리 계급 전쟁》 시즌3 공개 (식당 팀전)',
-        sub: '티저에서 백종원·안성재 전면 편집 · 목란·가겐·스와니예 출격',
+        sub: '백종원·안성재 심사위원 미교체 강행 · 공개 직후 여론 최대 시험대',
+        builtIn: true
+    },
+    {
+        id: 'pin-ccw3-press',
+        date: '2027-01-06T11:00:00+09:00',
+        dateLabel: '2027-01-06 (수) · 제작발표회',
+        loc: '🚫 제발회 2년연속 불참',
+        region: 'KR',
+        title: '《흑백요리사3》 공식 제작발표회 (백종원·안성재 불참 확정)',
+        sub: '두 시즌 연속 공식석상 패싱 · 기자회견 질의 회피 비판 집중',
+        builtIn: true
+    },
+    {
+        id: 'pin-petition-end',
+        date: '2027-01-13T23:59:00+09:00',
+        dateLabel: '2027-01-13 (수) 23:59 마감',
+        loc: '⚖️ 모욕죄 청원 마감 D-DAY',
+        region: 'KR',
+        title: '모욕죄 폐지·개정 국회 국민동의청원 최종 마감 (5만명 국회 회부)',
+        sub: '흑백3 공개(1/5) 직후 1주일간 막판 여론 결집이 5만 돌파 분수령',
         builtIn: true
     }
 ];
@@ -1618,8 +1709,191 @@ function renderStatusRadar() {
     if (navCnt) navCnt.textContent = `${filteredEvents.length}건`;
 }
 
+
 // =============================================================================
-// 🥊 V33 유튜브 12R 전장 · 전 채널 구독자 전광판 · 썸네일 바둑판 · 전 채널 RYD
+// 🏛️ V34 모욕죄 국회청원 LIVE 미션 게이지 & 📡 상단 라이브 속보 티커
+// =============================================================================
+let livePetitionState = { ...PETITION_DATA };
+
+function getEffectivePetitionState() {
+    const manual = loadStored(PETITION_MANUAL_KEY, null);
+    let count = Number(livePetitionState.count) || 27343;
+    let sourceLabel = livePetitionState.live ? '🟢 국회 LIVE' : '📌 기준 스냅샷';
+    let updatedAt = livePetitionState.updatedAt || '2026-12-27';
+    if (manual && Number(manual.count) > 0) {
+        if (!livePetitionState.live || Number(manual.count) >= count) {
+            count = Number(manual.count);
+            sourceLabel = '✏️ 수동 최신화';
+            updatedAt = manual.updatedAt || updatedAt;
+        }
+    }
+    const goal = Number(livePetitionState.goal) || 50000;
+    const pct = Math.min(100, (count / goal) * 100);
+    const remain = Math.max(0, goal - count);
+
+    const nowMs = Date.now();
+    const startMs = new Date((livePetitionState.startDate || '2026-12-14') + 'T00:00:00+09:00').getTime();
+    const endMs = new Date((livePetitionState.endDate || '2027-01-13') + 'T23:59:59+09:00').getTime();
+    const remainDays = Math.max(0.1, (endMs - nowMs) / 86400000);
+    const remainDaysInt = Math.max(0, Math.ceil((endMs - nowMs) / 86400000));
+    const elapsedDays = Math.max(1, (nowMs - startMs) / 86400000);
+
+    const needPerDay = remain > 0 ? Math.ceil(remain / remainDays) : 0;
+    // 최근 중반 페이스 추정: 12/24 20:32 (25,245명) 대비 증가율 우선 사용
+    const midRefMs = new Date('2026-12-24T20:32:00+09:00').getTime();
+    let recentPace = Math.round(count / elapsedDays);
+    if (nowMs > midRefMs + 43200000 && count > 25245) {
+        recentPace = Math.round((count - 25245) / ((nowMs - midRefMs) / 86400000));
+    }
+    const projected = Math.min(99999, Math.round(count + recentPace * remainDays));
+    return {
+        ...livePetitionState,
+        count, goal, pct, remain, remainDaysInt, needPerDay, recentPace, projected, sourceLabel, updatedAt
+    };
+}
+
+function togglePetitionManualEdit() {
+    const box = document.getElementById('petitionEditBox');
+    if (!box) return;
+    box.classList.toggle('open');
+    const inp = document.getElementById('petitionManualInput');
+    if (box.classList.contains('open') && inp) {
+        inp.value = String(getEffectivePetitionState().count);
+        inp.focus();
+    }
+}
+
+function saveManualPetitionCount() {
+    const inp = document.getElementById('petitionManualInput');
+    if (!inp) return;
+    const val = parseInt(String(inp.value).replace(/[^0-9]/g, ''), 10);
+    if (!val || val < 100 || val > 500000) {
+        alert('올바른 청원 동의자 수(숫자)를 입력해 주세요.');
+        return;
+    }
+    localStorage.setItem(PETITION_MANUAL_KEY, JSON.stringify({ count: val, updatedAt: nowShortStamp() }));
+    renderPetitionWidget();
+    renderSignalTicker();
+}
+
+async function refreshPetitionLive() {
+    if (window.location.protocol === 'file:') {
+        togglePetitionManualEdit();
+        return;
+    }
+    const btn = document.getElementById('btnRefreshPetition');
+    if (btn) btn.textContent = '⏳ 조회중...';
+    try {
+        const res = await fetch(`${window.location.pathname}?action=petition`);
+        if (res.ok) {
+            const d = await res.json();
+            if (d && d.count) livePetitionState = d;
+            if (!d.live) {
+                alert('국회 서버 응답이 차단/지연되어 자동 갱신에 실패했습니다. [✏️ 수치 갱신]으로 즉시 반영할 수 있습니다.');
+            }
+        }
+    } catch (e) {}
+    renderPetitionWidget();
+    renderSignalTicker();
+}
+
+function renderPetitionWidget() {
+    const p = getEffectivePetitionState();
+    const ddayTxt = p.remainDaysInt > 0 ? `D-${p.remainDaysInt}` : '마감';
+    const pctFixed = p.pct.toFixed(1);
+
+    // 1) 사이드바 미니 위젯 갱신
+    const rCnt = document.getElementById('railPetitionCount');
+    const rPct = document.getElementById('railPetitionPct');
+    const rBar = document.getElementById('railPetitionBar');
+    const rDday = document.getElementById('railPetitionDday');
+    if (rCnt) rCnt.textContent = `${p.count.toLocaleString()}명`;
+    if (rPct) rPct.textContent = `${pctFixed}%`;
+    if (rBar) rBar.style.width = `${p.pct}%`;
+    if (rDday) rDday.textContent = ddayTxt;
+
+    // 2) 통합 상황실 전용 미션 카드 갱신
+    const card = document.getElementById('petitionMissionCard');
+    if (!card) return;
+    const verdictBadge = p.count >= p.goal
+        ? '<span class="badge b-green">🎉 5만명 돌파 · 국회 회부 확정!</span>'
+        : (p.projected >= p.goal
+            ? '<span class="badge b-green">🔥 현 페이스 달성 가능권</span>'
+            : (p.projected >= 40000
+                ? '<span class="badge b-pr">⚡ 외부 화력(+1만) 시 돌파권</span>'
+                : '<span class="badge b-risk">🚨 대형 커뮤니티·언론 결집 필수</span>'));
+
+    card.innerHTML = `
+        <div class="petition-top">
+            <div class="petition-title-row">
+                <span style="font-size:0.95em; font-weight:900; color:#fff;">🏛️ 형법 제311조 모욕죄 폐지·개정 국회청원</span>
+                <span class="badge b-risk">${ddayTxt} (${escHtml(p.endDate)} 마감)</span>
+                ${verdictBadge}
+                <span class="badge b-topic" style="font-size:0.71em;">${escHtml(p.sourceLabel)} · ${escHtml(p.updatedAt)}</span>
+            </div>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                <button id="btnRefreshPetition" class="btn" style="padding:3px 8px; font-size:0.74em;" onclick="refreshPetitionLive()">🔄 LIVE 조회</button>
+                <button class="btn btn-gold" style="padding:3px 8px; font-size:0.74em;" onclick="togglePetitionManualEdit()">✏️ 수치 갱신</button>
+                <a class="btn btn-cyan" style="padding:3px 9px; font-size:0.74em;" href="${escHtml(p.url)}" target="_blank">청원 바로가기 ↗</a>
+            </div>
+        </div>
+        <div class="petition-edit-box" id="petitionEditBox">
+            <span style="font-size:0.76em; color:var(--cyan); font-weight:700;">현재 동의자 수 직접 입력:</span>
+            <input type="number" id="petitionManualInput" class="kw-input" style="max-width:150px;" placeholder="예: 28500" onkeydown="if(event.key==='Enter') saveManualPetitionCount()">
+            <button class="btn btn-cyan" style="padding:4px 10px; font-size:0.76em;" onclick="saveManualPetitionCount()">저장</button>
+            <button class="btn" style="padding:4px 8px; font-size:0.74em;" onclick="togglePetitionManualEdit()">닫기</button>
+        </div>
+        <div class="petition-gauge-wrap">
+            <div class="petition-milestone" style="left:50%;" title="50% (25,000명)"></div>
+            <div class="petition-milestone" style="left:80%;" title="80% (40,000명 · 막판 결집선)"></div>
+            <div class="petition-gauge-fill" style="width:${Math.max(2, p.pct)}%;"></div>
+            <div class="petition-gauge-label">${p.count.toLocaleString()} / ${p.goal.toLocaleString()}명 (${pctFixed}%)</div>
+        </div>
+        <div class="petition-metrics">
+            <div class="pet-stat-box"><span class="pet-stat-lbl">목표까지 잔여</span><span class="pet-stat-val" style="color:var(--amber);">-${p.remain.toLocaleString()}명</span></div>
+            <div class="pet-stat-box"><span class="pet-stat-lbl">달성 필요 속도</span><span class="pet-stat-val" style="color:var(--cyan);">+${p.needPerDay.toLocaleString()}명/일</span></div>
+            <div class="pet-stat-box"><span class="pet-stat-lbl">최근 추정 페이스</span><span class="pet-stat-val" style="color:${p.recentPace >= p.needPerDay ? 'var(--green)' : 'var(--red)'};">약 +${p.recentPace.toLocaleString()}명/일</span></div>
+            <div class="pet-stat-box"><span class="pet-stat-lbl">현 페이스 마감 예상</span><span class="pet-stat-val" style="color:${p.projected >= p.goal ? 'var(--green)' : '#f8fafc'};">약 ${p.projected.toLocaleString()}명 (${Math.min(100, Math.round((p.projected / p.goal) * 100))}%)</span></div>
+        </div>
+    `;
+}
+
+function renderSignalTicker() {
+    const track = document.getElementById('signalTickerTrack');
+    if (!track) return;
+    const p = getEffectivePetitionState();
+    const stockEl = document.getElementById('currentStockPrice');
+    const stockTxt = stockEl ? stockEl.textContent : '-';
+    const battleTxt = (document.getElementById('navBattleScore') || {}).textContent || 'VS';
+    const verdictTxt = (document.getElementById('battleVerdictChip') || {}).textContent || '집계중';
+    const mrPaik = YT_CHANNELS.find(c => c.key === 'MRPAIK');
+    const mrSubs = mrPaik ? (mrPaik.subs_text || formatSubsKo(mrPaik.subs_num)) : '-';
+
+    const topRisk = [];
+    for (const item of NEWS_ITEMS) {
+        const res = classifyNewsItem(item);
+        if (res.cat === 'RISK') {
+            topRisk.push(item);
+            if (topRisk.length >= 2) break;
+        }
+    }
+
+    const parts = [
+        `<span class="ticker-item" onclick="switchView('finance')">📉 더본코리아 <b style="color:var(--cyan);">${escHtml(stockTxt)}</b></span>`,
+        `<span class="ticker-item" onclick="switchView('overview')">🏛️ 모욕죄 청원 <b style="color:var(--green);">${p.count.toLocaleString()}명 (${p.pct.toFixed(1)}%)</b> · <b style="color:var(--red);">D-${p.remainDaysInt}</b></span>`,
+        `<span class="ticker-item" onclick="switchView('youtube')">🥊 12R 배틀 <b style="color:var(--amber);">${escHtml(battleTxt)}</b> (${escHtml(verdictTxt)})</span>`,
+        `<span class="ticker-item" onclick="scrollToYtChannel('MRPAIK','OFFICIAL')">👻 Mr. Paik 구독 <b style="color:var(--red);">${escHtml(mrSubs)}</b></span>`
+    ];
+    topRisk.forEach(r => {
+        parts.push(`<span class="ticker-item" onclick="openArticleReader(${r._idx})">🚨 <b style="color:#fda4af;">[${escHtml(r.press)}]</b> ${escHtml(r.title.slice(0, 44))}${r.title.length > 44 ? '…' : ''}</span>`);
+    });
+
+    const joined = parts.join('<span class="ticker-sep">│</span>');
+    track.innerHTML = joined + '<span class="ticker-sep">│</span>' + joined;
+}
+
+// =============================================================================
+// 🥊 V34 유튜브 12R 전장 · 전 채널 구독자 전광판 · 썸네일 바둑판 · 전 채널 RYD
 // =============================================================================
 let rydRunSeq = 0;
 let rydIsFetching = false;
@@ -1686,6 +1960,79 @@ function scrollToYtChannel(chKey, group) {
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+function buildChannelHealthChip(ch) {
+    const vids = ch.videos || [];
+    if (!vids.length) return '';
+    const liveCnt = vids.filter(v => v.is_live_now).length;
+    if (liveCnt > 0) return '<span class="ch-health-chip ch-health-ghost">🔴 실시간 송출중</span>';
+
+    const longVids = vids.filter(v => !v.is_short).slice(0, 5);
+    const sample = longVids.length ? longVids : vids.slice(0, 5);
+    let sumVw = 0, rawL = 0, rawD = 0, adSusCnt = 0;
+    sample.forEach(v => {
+        const vw = getVideoViewsNum(v);
+        sumVw += vw;
+        const s = calcVideoRydSummary(v.vid);
+        if (s) {
+            rawL += s.rawL; rawD += s.rawD;
+            if (vw >= 100000 && !s.likesHidden && s.estL > 0 && (s.estL / vw) < 0.002) adSusCnt++;
+        }
+    });
+    const avgVw = sumVw / sample.length;
+    const subs = Number(ch.subs_num) || 0;
+    const rawTot = rawL + rawD;
+    const pct = rawTot > 0 ? (rawL / rawTot) * 100 : null;
+
+    if (adSusCnt >= 1) return '<span class="ch-health-chip ch-health-ad" title="조회수 10만+ 대비 좋아요 0.2% 미만 영상 포착">💸 인스트림 광고의심</span>';
+    if (pct !== null && pct < 20 && rawTot >= 20) return `<span class="ch-health-chip ch-health-ghost" title="표본 긍정률 ${pct.toFixed(1)}%">👎 민심 붕괴 (${pct.toFixed(0)}%)</span>`;
+    if (subs >= 10000 && avgVw < subs * 0.12 && sample.some(v => (v._age_min || 999999) < 20160 && getVideoViewsNum(v) < 3000)) {
+        return '<span class="ch-health-chip ch-health-ghost" title="구독자 대비 최신 조회수 극저">👻 유령구독 의심</span>';
+    }
+    if (pct !== null && pct >= 85 && avgVw >= 30000) return `<span class="ch-health-chip ch-health-hot">🔥 오가닉 강세 (${pct.toFixed(0)}%)</span>`;
+    return `<span class="ch-health-chip ch-health-idle">평균 ${fmtNumKo(Math.round(avgVw))}뷰</span>`;
+}
+
+function isAdSuspectVideo(v) {
+    const vw = getVideoViewsNum(v);
+    const s = calcVideoRydSummary(v.vid);
+    if (!s || vw < 100000 || s.likesHidden || s.estL <= 0) return null;
+    const ratioPct = (s.estL / vw) * 100;
+    return ratioPct < 0.2 ? ratioPct : null;
+}
+
+function setYtSortMode(mode) {
+    ytSortMode = mode || 'LATEST';
+    renderYtArena();
+}
+
+function sortChannelVideos(vids) {
+    const arr = [...vids];
+    if (ytSortMode === 'VIEWS') {
+        arr.sort((a, b) => getVideoViewsNum(b) - getVideoViewsNum(a));
+    } else if (ytSortMode === 'DISLIKES') {
+        arr.sort((a, b) => {
+            const sa = calcVideoRydSummary(a.vid), sb = calcVideoRydSummary(b.vid);
+            const da = sa ? (sa.rawD * 10 + sa.estD) : 0;
+            const db = sb ? (sb.rawD * 10 + sb.estD) : 0;
+            return db - da;
+        });
+    } else if (ytSortMode === 'GHOST') {
+        const ghostScore = (v) => {
+            const vw = getVideoViewsNum(v);
+            const c = calcCommentDensity(v);
+            const s = calcVideoRydSummary(v.vid);
+            let sc = 0;
+            if (isAdSuspectVideo(v) !== null) sc += 500;
+            if (c && c.disabled) sc += 300;
+            else if (c && vw >= 15000 && c.per10k < 4.5) sc += 250 + (5 - c.per10k) * 30;
+            if (s && s.pct !== null && s.pct < 30) sc += (100 - s.pct);
+            return sc;
+        };
+        arr.sort((a, b) => ghostScore(b) - ghostScore(a));
+    }
+    return arr;
+}
+
 function renderYoutubeSubsStrip() {
     const box = document.getElementById('ytSubsStrip'); if (!box) return;
     const ordered = [...YT_CHANNELS.filter(c => c.group === 'OFFICIAL'), ...YT_CHANNELS.filter(c => c.group === 'CRITIC')];
@@ -1707,6 +2054,7 @@ function renderYoutubeSubsStrip() {
                 <span>${liveCnt ? '<b style="color:var(--red);">🔴 LIVE 중</b>' : (ch.video_count_text ? `영상 ${escHtml(ch.video_count_text)}` : `수집 ${(ch.videos || []).length}편`)}</span>
                 <span>${(ch.videos || []).filter(v => !v.is_short).length}롱/${(ch.videos || []).filter(v => v.is_short).length}숏</span>
             </div>
+            ${buildChannelHealthChip(ch)}
         </div>`;
     }).join('');
 
@@ -1830,6 +2178,27 @@ function renderBattleScoreboard() {
     document.getElementById('kpiRydMain').innerHTML = `<span style="color:var(--green)">${oAppStr}</span> <span style="font-size:0.55em; color:var(--muted)">vs</span> <span style="color:var(--red)">${pAppStr}</span>`;
     document.getElementById('kpiRydSub').textContent = (oC !== null && pC !== null) ? `💬 ${oC.toFixed(1)} vs ${pC.toFixed(1)}/만뷰` : `👎${O.rawD.toLocaleString()} vs 👎${P.rawD.toLocaleString()}`;
     document.getElementById('kpiRydViewsSub').textContent = `평균 ${fmtNumKo(O.avgViews)} vs ${fmtNumKo(P.avgViews)}`;
+
+    // 🎙️ V34 12R 매치 캐스터 한줄 브리핑
+    const bText = document.getElementById('matchBriefingText');
+    const bPill = document.getElementById('matchBriefingPill');
+    if (bText && bPill) {
+        const gapTxt = (oAppNum && pAppNum) ? `민심 ${Math.abs(oAppNum - pAppNum).toFixed(1)}%p 격차` : '민심 집계중';
+        const purityX = (P.likesPer10k > 0 && O.likesPer10k > 0) ? `화력 순도 ${(O.likesPer10k / P.likesPer10k).toFixed(1)}배` : '';
+        const commX = (oC !== null && pC !== null && pC > 0) ? `댓글 밀도 ${(oC / pC).toFixed(1)}배` : '';
+        const statsSummary = [gapTxt, purityX, commX].filter(Boolean).join(' · ');
+        if (oScore >= 4 && P.avgViews > O.avgViews) {
+            bText.innerHTML = `${statsSummary} — <b style="color:var(--amber);">스폰서 조회수 우위에도 실질 민심·참여도는 오재나 압승</b>`;
+            bPill.className = 'badge b-green'; bPill.textContent = '오가닉 판정승';
+        } else if (oScore >= 5) {
+            bText.innerHTML = `${statsSummary} — <b style="color:var(--green);">조회수부터 댓글 밀도까지 전 라운드 압도적 KO 흐름</b>`;
+            bPill.className = 'badge b-green'; bPill.textContent = 'KO 우세';
+        } else {
+            bText.innerHTML = `${statsSummary} — <b style="color:var(--cyan);">라운드별 치열한 화력 공방 진행 중</b>`;
+            bPill.className = 'badge b-pr'; bPill.textContent = `SCORE ${oScore}:${pScore}`;
+        }
+    }
+    renderSignalTicker();
 }
 
 function renderMomentumChart(oznVids, paikVids) {
@@ -1965,6 +2334,7 @@ function buildGridYtCardHtml(v, channelLabel, showRydPlaceholder, rankIdx) {
                 <span>·</span>
                 <b style="color:var(--sub);">${escHtml(viewDisp)}</b>
                 ${buildCommentBadgeHtml(v)}
+                ${(() => { const ar = isAdSuspectVideo(v); return ar !== null ? `<span class="ad-sus-badge" title="조회수 10만 이상 대비 좋아요 비율 0.2% 미만 (인스트림 광고 물량 의심)">💸 광고의심 (👍${ar.toFixed(2)}%)</span>` : ''; })()}
             </div>
             ${buildRydMicroBarHtml(v.vid, showRydPlaceholder)}
         </div>
@@ -1981,7 +2351,7 @@ function buildCompactYtRowHtml(v, channelLabel, showRydPlaceholder, rankIdx) {
     const dTag = v.duration && !isLiveNow ? `<span style="color:var(--muted);">(${escHtml(v.duration)})</span>` : '';
     const chPrefix = channelLabel ? `<span style="color:var(--amber); font-weight:700;">[${escHtml(channelLabel)}]</span> ` : '';
     const rankTag = (rankIdx !== undefined && rankIdx !== null) ? `<span class="yt-rank-num">#${rankIdx + 1}</span>` : '';
-    return `<div class="yt-compact-row"><div class="yt-thumb-sm" onclick="playInlineVideo('${v.vid}', '${escJsAttr(displayT)}')"><img src="${v.thumb}" alt="thumb" loading="lazy"><div class="yt-thumb-play">▶</div></div><div class="yt-row-body"><a class="yt-row-title" href="${v.link}" target="_blank">${rankTag}${lBadge}${sBadge}${chPrefix}${escHtml(displayT)}</a><div class="yt-row-meta" style="flex-wrap:wrap;"><span>${escHtml(v.date)}</span><span>·</span><span>조회 <b style="color:var(--sub);">${escHtml(viewDisp)}</b></span>${dTag}${buildCommentBadgeHtml(v)}</div>${buildRydMicroBarHtml(v.vid, showRydPlaceholder)}</div></div>`;
+    return `<div class="yt-compact-row"><div class="yt-thumb-sm" onclick="playInlineVideo('${v.vid}', '${escJsAttr(displayT)}')"><img src="${v.thumb}" alt="thumb" loading="lazy"><div class="yt-thumb-play">▶</div></div><div class="yt-row-body"><a class="yt-row-title" href="${v.link}" target="_blank">${rankTag}${lBadge}${sBadge}${chPrefix}${escHtml(displayT)}</a><div class="yt-row-meta" style="flex-wrap:wrap;"><span>${escHtml(v.date)}</span><span>·</span><span>조회 <b style="color:var(--sub);">${escHtml(viewDisp)}</b></span>${dTag}${buildCommentBadgeHtml(v)}${(() => { const ar = isAdSuspectVideo(v); return ar !== null ? `<span class="ad-sus-badge">💸 광고의심(👍${ar.toFixed(2)}%)</span>` : ''; })()}</div>${buildRydMicroBarHtml(v.vid, showRydPlaceholder)}</div></div>`;
 }
 
 function getChannelAvgRydBadge(vids) {
@@ -2008,6 +2378,7 @@ function buildChannelSectionHtml(ch, isFullWidth) {
         }
         return true;
     });
+    vids = sortChannelVideos(vids);
 
     const subsLabel = ch.subs_text || (ch.subs_num > 0 ? formatSubsKo(ch.subs_num) : '');
     const subsPill = subsLabel ? `<span class="ch-subs-pill">구독 ${escHtml(subsLabel)}</span>` : '';
@@ -2114,6 +2485,7 @@ async function refreshRydFromBrowser(forceAll = false) {
         }));
         if (myRun !== rydRunSeq) return;
         renderBattleScoreboard();
+        renderYoutubeSubsStrip();
         renderYtArena();
         renderOverviewYt(currentOverviewYtGroup);
         if (i + 4 < queue.length) await new Promise(r => setTimeout(r, hitRateLimit ? 1500 : 280));
@@ -2293,7 +2665,7 @@ function addRadarKw(type) {
 }
 function removeRadarKw(type, idx) { userRadarKw[type].splice(idx, 1); localStorage.setItem(RADAR_STORAGE_KEY, JSON.stringify(userRadarKw)); renderRadarTags(); recomputeRadarKeywords(); }
 function resetRadarDefault() { localStorage.removeItem(RADAR_STORAGE_KEY); userRadarKw = JSON.parse(JSON.stringify(DEFAULT_RADAR_KW)); renderRadarTags(); recomputeRadarKeywords(); }
-function copyAllPythonConfig() { navigator.clipboard.writeText("NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4)).then(() => alert("✅ V33 파이썬 설정 코드가 클립보드에 복사되었습니다!")); }
+function copyAllPythonConfig() { navigator.clipboard.writeText("NEWS_KEYWORDS = " + JSON.stringify(userNewsKw, null, 4) + "\n\nRADAR_KEYWORDS = " + JSON.stringify(userRadarKw, null, 4)).then(() => alert("✅ V34 파이썬 설정 코드가 클립보드에 복사되었습니다!")); }
 function switchChart(url, btn) { document.getElementById('stockChartImg').src = url; btn.parentElement.querySelectorAll('.tab-pill').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }
 
 // =============================================================================
@@ -2302,6 +2674,7 @@ function switchChart(url, btn) { document.getElementById('stockChartImg').src = 
 initAutoRefreshState();
 checkLastVisitStock();
 initYoutubeSubsTracker();
+renderPetitionWidget();
 renderRadarTags();
 recomputeRadarKeywords();
 renderNewsTags();
@@ -2312,6 +2685,7 @@ renderYtArena();
 renderOverviewYt('CRITIC');
 trackDcPostsAndDeletions();
 renderStatusRadar();
+renderSignalTicker();
 refreshRydFromBrowser(false);
 refreshCommentsFromServer(false);
 
